@@ -29,8 +29,14 @@ cannot upgrade WebSockets, so use `npm run dev`.
 
 ## Play
 
-Your kite spins by itself. Tap **KHENCH** (Space, W, or tap the sky) when its nose points the way you
-want. Hold **DHEEL** (S, D, or right click) to let line out. Cross another line and keep yours moving.
+Your kite spins by itself. Tap **KHENCH** (Space, W, S or left click) when its nose points the way you
+want; tap fast to race, hold for a steady pull. Hold **DHEEL** (D or right click) to let line out. The mouse
+wheel moves the line a little. Cross another line and keep yours moving to cut it.
+
+Modes: online terraces, Uttarayan Day (19 terraces), Free Flight, Pench Challenge links and a short tutorial.
+
+Coins and leaderboards are kept by the server and need Redis. Photos on a designed kite stay on the player's own device;
+other players see its colours, pattern, sticker and checked text.
 
 ## Layout
 
@@ -39,7 +45,9 @@ want. Hold **DHEEL** (S, D, or right click) to let line out. Cross another line 
 | `src/game/sim.ts` | The whole game rules. No DOM. Runs in the browser and on the server |
 | `src/game/data.ts` | Kites, manjha, terraces |
 | `src/game/scene.ts` | three.js world |
-| `src/game/env/` | The procedural town: streets, houses, terrace, hills, seeded per terrace |
+| `src/game/env/` | The procedural town, its materials, sky and light, seeded per terrace |
+| `src/game/kites.ts`, `thread.ts`, `people.ts` | Paper kites, manjha, neighbours |
+| `scripts/music/` | Recipes for the two music loops in `public/audio/` |
 | `public/models/` | Compressed 3D models baked with video-go |
 | `src/game/session.ts` | Solo and online play behind one interface |
 | `src/server/` | Online terraces (`hub.ts`) and shared state (`store.ts`) |

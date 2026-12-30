@@ -1,9 +1,11 @@
 'use client';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { KITES, MANJHAS, PATTERNS, TERRACES, cleanText, cleanDesign, kiteById, manjhaById, type Design, type Pattern } from '@/game/data';
+import { KITES, MANJHAS, PATTERNS, STICKERS, TERRACES, cleanText, cleanDesign, kiteById, manjhaById, type Design, type Pattern } from '@/game/data';
 import { translator, type Key } from '@/game/i18n';
 import { designOf, loadSave, storeSave, type Save } from '@/game/save';
 import { paintKite } from '@/game/textures';
+import { artOf } from '@/game/kites';
+import { fromServer, wallet, type Wallet } from '@/game/wallet';
 import { initAudio, setVolumes } from '@/game/audio';
 import Game, { type Result } from './Game';
 
@@ -11,6 +13,7 @@ export type Mode =
   | { kind: 'online'; terrace: number }
   | { kind: 'festival'; terrace: number }
   | { kind: 'free'; terrace: number }
+  | { kind: 'tutorial'; terrace: number }
   | { kind: 'challenge'; terrace: number; seed: number; rival?: Challenge };
 export type Challenge = { t: number; s: number; n: string; p: number; k: string; m: string; d: Design };
 export type T = ReturnType<typeof translator>;
@@ -42,23 +45,42 @@ export default function App() {
   useEffect(() => setVolumes(save.sound, save.music), [save.sound, save.music]);
   useEffect(() => { document.documentElement.lang = save.lang; }, [save.lang]);
 
+  const server = useRef<Wallet | null>(null), runId = useRef<string | undefined>(undefined);
+  const heard = (w: Wallet | null) => { if (w) server.current = w; update((s) => fromServer(w, s)); return w; };
+  const secret = save.secret, playing = mode?.kind;
+  useEffect(() => { if (!playing) void wallet(secret, 'get').then(heard); }, [secret, playing]);
+
   const start = (m: Mode) => {
+    runId.current = undefined;
+    if (m.kind === 'festival' || m.kind === 'challenge') void wallet(secret, 'start', { terrace: m.terrace }).then((w) => { runId.current = w?.run; });
     initAudio(save.sound, save.music);
     setRun((n) => n + 1);
     setMode(m);
   };
 
-  const finish = (r: Result) => update((s) => ({
-    coins: s.coins + Math.round(r.score / 5),
-    unlocked: r.won && mode?.kind === 'festival' ? Math.max(s.unlocked, Math.min(TERRACES.length - 1, mode.terrace + 1)) : s.unlocked,
-  }));
+  const finish = (r: Result) => {
+    if (mode?.kind === 'tutorial') return update({ tutored: true });
+    const festival = mode?.kind === 'festival' ? mode.terrace : -1;
+    update((s) => ({
+      ...(festival >= 0 ? { stars: { ...s.stars, [festival]: Math.max(s.stars[festival] ?? 0, r.stars) } } : {}),
+      // With a database the server keeps the coins; without one they stay on this device.
+      ...(server.current?.saved ? {} : { coins: s.coins + Math.round((r.cuts * 100 + r.loots * 40) / 5), unlocked: r.won && festival >= 0 ? Math.max(s.unlocked, Math.min(TERRACES.length - 1, festival + 1)) : s.unlocked }),
+    }));
+    if (mode?.kind !== 'online' && runId.current) void wallet(secret, 'finish', { run: runId.current, cuts: r.cuts, loots: r.loots, won: r.won }).then(heard);
+  };
+  const take = async (item: { id: string; price: number }, kite: boolean) => {
+    const s = save, use = { [kite ? 'kite' : 'manjha']: item.id }, list = kite ? s.kites : s.manjhas;
+    if (list.includes(item.id)) return update(use);
+    if (server.current?.saved) { const w = await wallet(secret, 'buy', { item: item.id }); if (heard(w)?.ok) update(use); return; }
+    if (s.coins >= item.price) update({ ...use, coins: s.coins - item.price, [kite ? 'kites' : 'manjhas']: [...list, item.id] });
+  };
 
   if (mode) {
     return (
       <Game key={run} mode={mode} save={save} t={t} onFinish={finish}
         onExit={() => setMode(null)}
         onAgain={() => start(mode)}
-        onNext={mode.kind === 'festival' && mode.terrace < TERRACES.length - 1 ? () => start({ kind: 'festival', terrace: mode.terrace + 1 }) : undefined} />
+        onNext={mode.kind === 'tutorial' ? () => start({ kind: 'festival', terrace: 0 }) : mode.kind === 'festival' && mode.terrace < TERRACES.length - 1 ? () => start({ kind: 'festival', terrace: mode.terrace + 1 }) : undefined} />
     );
   }
 
@@ -87,7 +109,8 @@ export default function App() {
                 <button className="primary" onClick={() => { const c = challenge; setChallenge(null); history.replaceState(null, '', '/'); start({ kind: 'challenge', terrace: c.t, seed: c.s, rival: c }); }}>{t('accept')}</button>
               </div>
             )}
-            <button className="primary" onClick={() => setScreen('online')}>{t('online')}</button>
+            {!save.tutored && <button className="primary" onClick={() => start({ kind: 'tutorial', terrace: 0 })}>{t('tutorial')}</button>}
+            <button className={save.tutored ? 'primary' : ''} onClick={() => setScreen('online')}>{t('online')}</button>
             <button onClick={() => setScreen('festival')}>{t('festival')}</button>
             <button onClick={() => setScreen('free')}>{t('free')}</button>
             <button onClick={() => start({ kind: 'challenge', terrace: Math.floor(Math.random() * (save.unlocked + 1)), seed: Math.floor(Math.random() * 1e9) })}>{t('challenge')}</button>
@@ -110,10 +133,11 @@ export default function App() {
             {TERRACES.map((x) => {
               const locked = screen !== 'online' && x.id > save.unlocked;
               return (
-                <button key={x.id} className={`terrace ${x.sky}`} disabled={locked} onClick={() => start({ kind: screen, terrace: x.id })}>
+                <button key={x.id} className="terrace" style={{ backgroundImage: `linear-gradient(transparent 20%, #0c1322d9), url(/art/far-${x.style}.webp), url(/art/sky-${x.sky}.webp)` }} disabled={locked} onClick={() => start({ kind: screen, terrace: x.id })}>
                   <b>{locked ? '🔒 ' : ''}{x.name}</b>
                   <span>{x.city}</span>
-                  {screen === 'festival' && <span>{t('goal', { n: x.goal })}</span>}
+                  <span>{screen === 'festival' ? t('goal', { n: x.goal, m: x.loots }) : screen === 'online' ? t('players') : ''}</span>
+                  {screen === 'festival' && !locked && <span className="stars">{[1, 2, 3].map((n) => <i key={n} className={n <= (save.stars[x.id] ?? 0) ? 'on' : ''}>★</i>)}</span>}
                 </button>
               );
             })}
@@ -124,6 +148,7 @@ export default function App() {
       {screen === 'shop' && (
         <section className="panel">
           {head('shop')}
+          {server.current && !server.current.saved && <p className="small warn">{t('localCoins')}</p>}
           <div className="grid">
             {[...KITES.map((k) => ({ item: k, kite: true })), ...MANJHAS.map((m) => ({ item: m, kite: false }))].map(({ item, kite }) => {
               const owned = (kite ? save.kites : save.manjhas).includes(item.id);
@@ -136,11 +161,7 @@ export default function App() {
                   <b>{item.name}</b>
                   <Stats values={'speed' in item ? [['⚡', item.speed, 1.4], ['↑', item.lift, 1.25]] : [['✂', item.power, 1.8], ['🛡', item.tough, 1.55]]} />
                   <button disabled={used || (!owned && save.coins < item.price)}
-                    onClick={() => update((s) => {
-                      const list = kite ? s.kites : s.manjhas;
-                      const next = list.includes(item.id) ? {} : { coins: s.coins - item.price, [kite ? 'kites' : 'manjhas']: [...list, item.id] };
-                      return { ...next, [kite ? 'kite' : 'manjha']: item.id };
-                    })}>
+                    onClick={() => void take(item, kite)}>
                     {used ? t('using') : owned ? t('use') : `${t('buy')} · ${item.price}`}
                   </button>
                 </div>
@@ -160,11 +181,18 @@ export default function App() {
               <option value="en">English</option><option value="hi">हिन्दी</option><option value="gu">ગુજરાતી</option>
             </select>
           </label>
-          {(['sound', 'music', 'swap'] as const).map((k) => (
+          {(['sound', 'music', 'haptics', 'swap'] as const).map((k) => (
             <label key={k} className="set">{t(k)}<input type="checkbox" checked={save[k]} onChange={(e) => update({ [k]: e.target.checked })} /></label>
           ))}
+          <label className="set">{t('quality')}
+            <select value={save.quality} onChange={(e) => update({ quality: e.target.value as Save['quality'] })}>
+              {(['auto', 'low', 'medium', 'high'] as const).map((q) => <option key={q} value={q}>{t(q)}</option>)}
+            </select>
+          </label>
+          <button onClick={() => start({ kind: 'tutorial', terrace: 0 })}>{t('tutorial')}</button>
           <button onClick={() => void (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen?.())}>{t('full')}</button>
           <p className="small">{t('keys')}</p>
+          <p className="small">{t('credits')}</p>
         </section>
       )}
     </main>
@@ -178,8 +206,10 @@ export function KiteArt({ design }: { design: Design }) {
     let live = true;
     const source: HTMLCanvasElement = paintKite(design, 160, () => live && draw(source));
     draw(source);
+    const art = artOf(design), img = art && new Image();
+    if (img) { img.onload = () => { const g = ref.current?.getContext('2d'); if (live && g) { g.clearRect(0, 0, 160, 160); g.drawImage(img, 0, 0, 160, 160); } }; img.src = `/art/kite-${art}.webp`; }
     return () => { live = false; };
-  }, [design.a, design.b, design.pattern, design.text, design.photo]);
+  }, [design.a, design.b, design.pattern, design.text, design.photo, design.sticker]);
   return <canvas ref={ref} width={160} height={160} className="kiteart" />;
 }
 
@@ -211,6 +241,9 @@ function Designer({ save, update, t }: { save: Save; update: (p: Partial<Save>) 
         <div className="chips">
           {PATTERNS.map((p: Pattern) => <button key={p} className={design.pattern === p ? 'primary' : ''} onClick={() => set({ pattern: p })}>{p}</button>)}
         </div>
+        <div className="chips" aria-label={t('sticker')}>
+          {STICKERS.map((x) => <button key={x || 'none'} className={(design.sticker ?? '') === x ? 'primary' : ''} onClick={() => set({ sticker: x || undefined })}>{x || t('none')}</button>)}
+        </div>
         <input value={design.text} maxLength={8} placeholder={t('text')} onChange={(e) => set({ text: e.target.value })} />
         <label className="set">{t('photo')}<input type="file" accept="image/*" onChange={(e) => void photo(e.target.files?.[0])} /></label>
         {design.photo && <button onClick={() => set({ photo: undefined })}>{t('remove')}</button>}
@@ -239,7 +272,7 @@ function Board({ t }: { t: T }) {
         </select>
       </div>
       {!data ? <p>…</p> : data.rows.length ? <ol>{data.rows.map((r, i) => <li key={i}><span>{r.name}</span><b>{r.points}</b></li>)}</ol> : <p>{t('empty')}</p>}
-      {data && !data.saved && <p className="small">{t('tempBoard')}</p>}
+      {data && !data.saved && <p className="small warn">{t('tempBoard')}</p>}
     </div>
   );
 }
