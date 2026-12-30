@@ -1,23 +1,35 @@
-// Full screen, edge to edge. On a phone the browser's own bars leave the game only a narrow strip.
+// Full screen, edge to edge, on every device that can. On a phone the browser's own bars leave the game only a narrow strip.
 import { useEffect, useState } from 'react';
 
+// Older Safari on Mac and iPad knows these only by their own names.
+type Page = HTMLElement & { webkitRequestFullscreen?(): void };
+type Doc = Document & { webkitFullscreenElement?: Element | null; webkitExitFullscreen?(): void };
 const touch = () => matchMedia('(pointer: coarse)').matches;
-/** Call from a tap. iPhones do not allow it for a page: there the game fills the screen when opened from the Home Screen. */
+const isFull = () => !!(document.fullscreenElement ?? (document as Doc).webkitFullscreenElement);
+const canFull = () => { const page = document.documentElement as Page; return !!(page.requestFullscreen ?? page.webkitRequestFullscreen); };
+/** Opened from the Home Screen, or with the browser's own full screen key: there are no bars to hide. */
+const noBars = () => ['fullscreen', 'standalone'].some((m) => matchMedia(`(display-mode: ${m})`).matches) || !!(navigator as { standalone?: boolean }).standalone;
+
+/** Call from a tap. Where a page may not do it (iPhone), the game fills the screen when opened from the Home Screen. */
 export async function goFull() {
-  const page = document.documentElement;
-  if (!document.fullscreenElement) await page.requestFullscreen?.({ navigationUI: 'hide' }).catch(() => {});
-  if (document.fullscreenElement) await (screen.orientation as { lock?(to: string): Promise<void> }).lock?.('landscape').catch(() => {});
+  const page = document.documentElement as Page;
+  try {
+    if (!isFull()) await (page.requestFullscreen ? page.requestFullscreen({ navigationUI: 'hide' }) : page.webkitRequestFullscreen?.());
+    if (isFull()) await (screen.orientation as { lock?(to: string): Promise<void> } | undefined)?.lock?.('landscape');
+  } catch { /* the browser said no: the game fits whatever room there is */ }
 }
+export const toggleFull = () => { if (!isFull()) void goFull(); else if (document.exitFullscreen) void document.exitFullscreen(); else (document as Doc).webkitExitFullscreen?.(); };
 /** Phones and tablets go full screen by themselves when a game starts. */
-export const fullOnPhone = () => { if (touch()) void goFull(); };
-/** True while a phone still shows the browser's bars and could hide them. */
+export const fullOnPhone = () => { if (touch() && !noBars()) void goFull(); };
+/** What can still be done about the browser's bars: a button ('tap'), adding to the Home Screen ('home'), or nothing. */
 export function useBars() {
-  const [bars, setBars] = useState(false);
+  const [bars, setBars] = useState<'' | 'tap' | 'home'>('');
   useEffect(() => {
-    const look = () => setBars(touch() && !!document.documentElement.requestFullscreen && !document.fullscreenElement);
+    const look = () => setBars(isFull() || noBars() ? '' : canFull() ? 'tap' : touch() ? 'home' : '');
+    const events = ['fullscreenchange', 'webkitfullscreenchange', 'resize'];
     look();
-    document.addEventListener('fullscreenchange', look);
-    return () => document.removeEventListener('fullscreenchange', look);
+    events.forEach((e) => { document.addEventListener(e, look); addEventListener(e, look); });
+    return () => events.forEach((e) => { document.removeEventListener(e, look); removeEventListener(e, look); });
   }, []);
   return bars;
 }
