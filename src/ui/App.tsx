@@ -2,12 +2,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { KITES, MANJHAS, PATTERNS, STICKERS, TERRACES, cleanText, cleanDesign, kiteById, manjhaById, type Design, type Pattern } from '@/game/data';
 import { translator, type Key } from '@/game/i18n';
-import { designOf, loadSave, storeSave, type Save } from '@/game/save';
+import { designOf, levelsOf, loadSave, storeSave, type Save } from '@/game/save';
 import { paintKite } from '@/game/textures';
 import { artOf } from '@/game/kites';
 import { fromServer, wallet, type Wallet } from '@/game/wallet';
-import { initAudio, setVolumes } from '@/game/audio';
-import { fullOnPhone, goFull } from './screen';
+import { initAudio, setLevels } from '@/game/audio';
+import { fullOnPhone, toggleFull, useBars } from './screen';
 import Game, { type Result } from './Game';
 
 export type Mode =
@@ -41,10 +41,10 @@ export default function App() {
   const [run, setRun] = useState(0);
   const [wind, setWind] = useState<number | undefined>();
   const [challenge, setChallenge] = useState<Challenge | null>(readChallenge);
-  const t = useMemo(() => translator(save.lang), [save.lang]);
+  const bars = useBars(), t = useMemo(() => translator(save.lang), [save.lang]);
   const update = (patch: Partial<Save> | ((s: Save) => Partial<Save>)) => setSave((s) => ({ ...s, ...(typeof patch === 'function' ? patch(s) : patch) }));
   useEffect(() => storeSave(save), [save]);
-  useEffect(() => setVolumes(save.sound, save.music), [save.sound, save.music]);
+  useEffect(() => setLevels(levelsOf(save)), [save.musicVol, save.fxVol, save.voiceVol, save.memes, save.lang]);
   useEffect(() => { document.documentElement.lang = save.lang; }, [save.lang]);
 
   const server = useRef<Wallet | null>(null), runId = useRef<string | undefined>(undefined);
@@ -55,7 +55,7 @@ export default function App() {
   const start = (m: Mode) => {
     runId.current = undefined;
     if (m.kind === 'festival' || m.kind === 'challenge') void wallet(secret, 'start', { terrace: m.terrace }).then((w) => { runId.current = w?.run; });
-    initAudio(save.sound, save.music);
+    initAudio(levelsOf(save));
     fullOnPhone();
     setRun((n) => n + 1);
     setMode(m);
@@ -104,6 +104,7 @@ export default function App() {
             <p>{t('tagline')}</p>
             <input value={save.name} maxLength={12} placeholder={t('name')} aria-label={t('name')} onChange={(e) => update({ name: e.target.value })} />
             <p className="small">{t('help')}</p>
+            {bars === 'home' && <p className="small">{t('addHome')}</p>}
           </div>
           <nav>
             {challenge && (
@@ -187,7 +188,13 @@ export default function App() {
               <option value="en">English</option><option value="hi">हिन्दी</option><option value="gu">ગુજરાતી</option>
             </select>
           </label>
-          {(['sound', 'music', 'haptics', 'swap'] as const).map((k) => (
+          {([['musicVol', 'music'], ['fxVol', 'sound'], ['voiceVol', 'voices']] as const).map(([k, name]) => (
+            <label key={k} className="set">{t(name)}<input type="range" min={0} max={1} step={0.05} value={save[k]} onChange={(e) => update({ [k]: Number(e.target.value) })} /></label>
+          ))}
+          <div className="set">{t('memes')}<span className="chips">
+            {(['off', 'normal', 'full'] as const).map((m) => <button key={m} className={save.memes === m ? 'primary' : ''} aria-pressed={save.memes === m} onClick={() => update({ memes: m })}>{t(`meme_${m}`)}</button>)}
+          </span></div>
+          {(['haptics', 'swap'] as const).map((k) => (
             <label key={k} className="set">{t(k)}<input type="checkbox" checked={save[k]} onChange={(e) => update({ [k]: e.target.checked })} /></label>
           ))}
           <label className="set">{t('quality')}
@@ -196,7 +203,7 @@ export default function App() {
             </select>
           </label>
           <button onClick={() => start({ kind: 'tutorial', terrace: 0 })}>{t('tutorial')}</button>
-          <button onClick={() => void (document.fullscreenElement ? document.exitFullscreen() : goFull())}>{t('full')}</button>
+          {bars === 'home' ? <p className="small">{t('addHome')}</p> : <button onClick={toggleFull}>{t('full')}</button>}
           <p className="small">{t('keys')}</p>
           <p className="small">{t('credits')}</p>
         </section>

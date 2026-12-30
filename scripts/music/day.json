@@ -1,3 +1,0 @@
-{"version":2,"title":"day","composition":{"width":64,"height":64,"fps":10,"duration":56},
-"audio":[{"role":"music","fade_in":0.3,"fade_out":1.5,"music":{"theme":"festival","seed":41,"tempo":112,"tune":"sa - ga ma | pa - ma ga | re ga ma pa | ga - sa - | pa dha sa' - | dha pa ma - | ga ma re ga | sa - - -"}}],
-"output":{"path":"day.mp4","format":"mp4","codec":"h264"},"layers":[{"type":"shape","shape":"ellipse","width":"10%","position":["50%","50%"],"color":"#111111"}]}

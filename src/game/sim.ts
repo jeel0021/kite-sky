@@ -15,10 +15,10 @@ export type Flyer = {
   foe: string; held: number;
   think: number; wait: number; target: string; budget: number; ack: number;
 };
-export type Loose = { id: number; x: number; y: number; z: number; t: number; design: Design; owner: string };
+export type Loose = { id: number; x: number; y: number; z: number; t: number; design: Design; owner: string; /** who cut it */ cutter: string };
 export type Ev =
   | { type: 'cut'; by: string; victim: string; byName: string; victimName: string; at: Vec }
-  | { type: 'loot'; by: string; byName: string; at: Vec };
+  | { type: 'loot'; by: string; byName: string; owner: string; cutter: string; at: Vec };
 /** Two lines sawing at each other, and where on the line of `a`. */
 export type Contact = Vec & { a: string; b: string };
 /** Sideways push, strength (1 is about 5 m/s), how fast the strength is changing, and the rough air just above the roofs. */
@@ -240,7 +240,7 @@ function meet(a: Flyer, b: Flyer): [number, number, number] | null {
 }
 
 function cutDown(w: World, victim: Flyer, by: Flyer, at: Vec) {
-  w.loose.push({ id: w.nextLoose++, ...kitePos(victim), t: 0, design: victim.design, owner: victim.id });
+  w.loose.push({ id: w.nextLoose++, ...kitePos(victim), t: 0, design: victim.design, owner: victim.id, cutter: by.id });
   victim.down = DOWN_TIME; victim.lost++; victim.contact = false;
   by.cuts++; by.score += 100; by.health = Math.max(45, by.health); by.target = '';
   w.events.push({ type: 'cut', by: by.id, victim: victim.id, byName: by.name, victimName: victim.name, at });
@@ -345,7 +345,7 @@ export function step(w: World, dt: number) {
     });
     if (taker) {
       taker.loots++; taker.score += 40;
-      w.events.push({ type: 'loot', by: taker.id, byName: taker.name, at: { x: k.x, y: k.y, z: k.z } });
+      w.events.push({ type: 'loot', by: taker.id, byName: taker.name, owner: k.owner, cutter: k.cutter, at: { x: k.x, y: k.y, z: k.z } });
     }
     if (taker || k.y < -4 || k.t > 30) w.loose.splice(i, 1);
   }
@@ -360,7 +360,7 @@ export function drainEvents(w: World): Ev[] {
 /** What the renderer and the HUD read. The server sends exactly this to every player. */
 export type KiteView = {
   id: string; name: string; bot: boolean; hx: number; hy: number; hz: number; x: number; y: number; z: number; heading: number;
-  kiteId: string; manjhaId: string; design: Design; health: number; down: boolean; len: number; contact: boolean;
+  kiteId: string; manjhaId: string; design: Design; health: number; down: boolean; len: number; contact: boolean; /** seconds in the pench */ held: number;
   score: number; cuts: number; loots: number; lost: number; dheel: boolean; pull: boolean; power: number; tension: number; slide: number; el: number; az: number; vel: number; spin: number; ack: number; foe: string;
 };
 export type View = { t: number; wind: Wind; flag: Wind; flyers: KiteView[]; loose: { id: number; x: number; y: number; z: number; t: number; design: Design }[]; contacts: Contact[] };
@@ -377,7 +377,7 @@ export function view(w: World): View {
       return {
         id: f.id, name: f.name, bot: f.bot, hx: f.x, hy: f.y, hz: f.z, x: r(p.x), y: r(p.y), z: r(p.z), heading: r(f.heading),
         kiteId: f.kiteId, manjhaId: f.manjhaId, design: f.design, health: Math.round(f.health), down: f.down > 0,
-        len: r(f.len), contact: f.contact, score: f.score, cuts: f.cuts, loots: f.loots, lost: f.lost, dheel: f.dheel, pull: f.pull, power: r(f.power), tension: r(f.tension), slide: r(f.slide), el: r3(f.el), az: r3(f.az), vel: r(f.vel), spin: f.spin, ack: f.ack, foe: f.foe,
+        len: r(f.len), contact: f.contact, held: r(f.held), score: f.score, cuts: f.cuts, loots: f.loots, lost: f.lost, dheel: f.dheel, pull: f.pull, power: r(f.power), tension: r(f.tension), slide: r(f.slide), el: r3(f.el), az: r3(f.az), vel: r(f.vel), spin: f.spin, ack: f.ack, foe: f.foe,
       };
     }),
     loose: w.loose.map((k) => ({ id: k.id, x: r(k.x), y: r(k.y), z: r(k.z), t: r(k.t), design: k.design })),

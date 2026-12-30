@@ -1,19 +1,19 @@
 'use client';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { TERRACES, manjhaById } from '@/game/data';
-import { play, quiet, setAir, setTheme, shout } from '@/game/audio';
+import { loadMemes, meme, penchDrums, play, quiet, setAir, setEar, setTheme } from '@/game/audio';
+import { RULES, TAUNT_PAUSE, linesOf, type Moment } from '@/game/memes';
 import { designOf, type Save } from '@/game/save';
 import { Scene } from '@/game/scene';
 import { localSession, onlineSession, type Session } from '@/game/session';
-import { MAX_LEN, MIN_LEN, aimAt, type KiteView, type Wind } from '@/game/sim';
+import { MAX_LEN, MIN_LEN, SPOTS, aimAt, type KiteView, type Wind } from '@/game/sim';
 import type { Key } from '@/game/i18n';
 import { goFull, useBars } from './screen';
 import { encodeChallenge, type Mode, type T } from './App';
 
 export type Result = { score: number; cuts: number; loots: number; won: boolean; stars: number };
-type Hud = { me?: KiteView; foe?: KiteView; top: KiteView[]; status: Session['status']; left: number; ready: boolean; wind: Wind };
+type Hud = { me?: KiteView; foe?: KiteView; top: KiteView[]; people: KiteView[]; status: Session['status']; left: number; ready: boolean; wind: Wind };
 const LIVES = 4, CHALLENGE_TIME = 90;
-const GUJARATI = new Set(['Ahmedabad', 'Vadodara', 'Rajkot', 'Surat', 'Khambhat']);
 const LESSONS: Key[] = ['tutTap', 'tutDheel', 'tutSteer', 'tutCross', 'tutLoot'];
 
 export default function Game({ mode, save, t, onFinish, onExit, onAgain, onNext }: {
@@ -23,8 +23,11 @@ export default function Game({ mode, save, t, onFinish, onExit, onAgain, onNext 
   const input = useRef({ tugs: 0, pull: false, dheel: false, reel: 0 });
   const hold = useRef<ReturnType<typeof setTimeout>>(undefined);
   const kick = useRef<() => void>(() => {});
-  const [hud, setHud] = useState<Hud>({ top: [], status: 'connecting', left: CHALLENGE_TIME, ready: false, wind: { x: 0, s: 1 } });
-  const [toast, setToast] = useState<{ text: string; big: boolean; id: number } | null>(null);
+  const [hud, setHud] = useState<Hud>({ top: [], people: [], status: 'connecting', left: CHALLENGE_TIME, ready: false, wind: { x: 0, s: 1 } });
+  const [toast, setToast] = useState<{ text: string; big: boolean; rare?: boolean; id: number } | null>(null);
+  const [said, setSaid] = useState<{ text: string; id: number } | null>(null); // what a neighbour just shouted
+  const [board, setBoard] = useState(false), [resting, setResting] = useState(false);
+  const muted = useRef(new Set<string>()), taunt = useRef<(n: number) => void>(() => {});
   const [lesson, setLesson] = useState(0);
   const [result, setResult] = useState<Result | null>(null);
   const [copied, setCopied] = useState(false);
@@ -62,19 +65,31 @@ export default function Game({ mode, save, t, onFinish, onExit, onAgain, onNext 
     try { scene = new Scene(canvas.current!, terrace, save.quality); } catch (e) { console.error(e); setNoGl(true); return; }
     kick.current = () => scene.tug();
     setTheme(terrace.sky === 'night');
-    const resize = () => scene.resize();
-    addEventListener('resize', resize);
-    const tongue = GUJARATI.has(terrace.city) ? 'gu' : 'hi';
+    // Follows the canvas itself: phones turn, and browser bars come and go, without always telling the window in time.
+    const room = new ResizeObserver(() => scene.resize()); room.observe(canvas.current!);
+    void loadMemes(save.lang); // after the game itself: it never waits for a joke
+    const roof = () => { const s = SPOTS[1 + Math.floor(Math.random() * (SPOTS.length - 1))]; return { x: s.x, y: s.y + 1.6, z: s.z }; };
+    /** Let a voice comment on what happened. Returns its caption, or nothing when it stays quiet. */
+    const say = (on: Moment, at = roof(), only?: number) => {
+      const cue = meme(on, at, only), party = cue && RULES[on].party;
+      if (party) scene.party(cue.rare ? party * 1.8 : party);
+      return cue;
+    };
+    const mutter = (on: Moment) => { const cue = say(on); if (cue) setSaid({ id: performance.now(), text: cue.caption }); };
+    let streak = 0, still = 0, calm = 0, lowWind = 9, streetIn = 6, freed = -1, worst = 100;
 
     let frame = 0, last = 0, sendIn = 0, hudIn = 0, buzzIn = 0, slow = 0, done = false, wasTouching = false;
-    let paid = { score: 0, cuts: 0, loots: 0 }, step = 0, taps = 0, eased = 0, startY = 0, stepAge = 0;
+    let paid = { score: 0, cuts: 0, loots: 0 }, step = 0, taps = 0, tapped = 0, eased = 0, startY = 0, stepAge = 0;
     const next = () => { step++; stepAge = 0; setLesson(step); play.step(); };
     const end = (me: KiteView, won: boolean) => {
       done = true;
       input.current.dheel = input.current.pull = false;
       const r: Result = { score: me.score, cuts: me.cuts, loots: me.loots, won, stars: won ? (me.lost === 0 ? 3 : me.lost === 1 ? 2 : 1) : 0 };
       setResult(r); quiet();
-      if (won) { play.cheer(); shout('win', tongue); }
+      if (won) {
+        const fresh = mode.kind === 'festival' && mode.terrace >= props.current.save.unlocked && mode.terrace < TERRACES.length - 1, cue = fresh ? say('unlock') : null;
+        if (cue) setSaid({ id: performance.now(), text: cue.caption }); else play.cheer();
+      }
       props.current.onFinish(r);
     };
 
@@ -92,23 +107,58 @@ export default function Game({ mode, save, t, onFinish, onExit, onAgain, onNext 
       if (!v) return;
       const me = v.flyers.find((f) => f.id === session.id);
       const { t } = props.current;
+      const { at: ear, to: facing } = scene.ear();
+      setEar(ear, facing);
       for (const e of events) {
+        if (e.type === 'taunt') {
+          const who = v.flyers.find((f) => f.id === e.id);
+          if (!who || e.id === session.id || muted.current.has(e.id)) continue;
+          const cue = say('taunt', { x: who.hx, y: who.hy + 1.6, z: who.hz }, e.n), line = cue?.caption ?? linesOf('taunt', props.current.save.lang)[e.n]?.[props.current.save.lang];
+          if (line) setSaid({ id: now, text: `${who.name}: ${line}` });
+          continue;
+        }
+        if (e.type === 'rank') {
+          if (e.id !== session.id) continue;
+          const cue = say('top3');
+          setToast({ id: now, big: true, rare: true, text: `#${e.rank}` }); if (cue) setSaid({ id: now, text: cue.caption }); else play.cheer();
+          continue;
+        }
         const mine = e.by === session.id;
         if (e.type === 'cut') {
           const lost = e.victim === session.id;
-          scene.cut(e.at, mine || lost);
-          setToast({ id: now, big: mine || lost, text: mine ? t('youCut') : lost ? t('youLost') : t('cut', { a: e.byName, b: e.victimName }) });
+          if (mine || lost) { freed = -1; worst = 100; }
+          streak = lost ? 0 : mine ? streak + 1 : streak;
           play.cut();
+          const cue = mine ? say(streak > 1 ? 'streak' : 'cut') : lost ? say('lost') : null;
+          scene.cut(e.at, mine || lost);
+          setToast({ id: now, big: mine || lost, rare: cue?.rare, text: cue?.caption ?? (mine ? t('youCut') : lost ? t('youLost') : t('cut', { a: e.byName, b: e.victimName })) });
           if ((mine || lost) && mode.kind !== 'online') slow = 0.6;
-          if (mine) { play.cheer(); shout('win', tongue); buzz([70, 40, 140]); } else if (lost) { play.sad(); shout('lose', tongue); buzz(220); } else { play.farCheer(); shout('other', tongue); }
+          if (mine) { if (cue) play.farCheer(); else play.cheer(); buzz([70, 40, 140]); } else if (lost) { if (!cue) play.sad(); buzz(220); } else play.farCheer();
           if (school && mine && step === 3) next();
         } else {
-          setToast({ id: now, big: false, text: mine ? t('looted') : t('loot', { a: e.byName }) });
-          if (mine) { play.loot(); buzz([30, 30, 60]); }
+          const robbed = !mine && (e.cutter === session.id || e.owner === session.id), cue = mine ? say('loot') : robbed ? say('stolen') : null;
+          setToast({ id: now, big: false, rare: cue?.rare, text: cue?.caption ?? (mine ? t('looted') : t('loot', { a: e.byName })) });
+          if (mine) { if (!cue) play.loot(); buzz([30, 30, 60]); }
           if (school && mine && step === 4) next();
         }
       }
-      if (me?.contact && !wasTouching) { play.touch(); if (Math.random() < 0.6) shout('fight', tongue); }
+      if (me && !done) {
+        const foe = me.contact ? v.flyers.find((f) => f.id === me.foe) : undefined;
+        penchDrums(foe ? me.held : 0, me.tension, foe ? Math.min(me.health, foe.health) : 100);
+        // Out of a pench alive with a badly worn line, and it stays that way for a moment: that was close.
+        if (me.contact) { worst = Math.min(worst, me.health); freed = 0; }
+        else if (freed >= 0 && !me.down && (freed += real) > 0.7) { if (worst < 45) mutter('escape'); freed = -1; worst = 100; }
+        if (!school && !me.contact) {
+          const s = v.wind.s;
+          lowWind = Math.min(lowWind, s);
+          if (s > lowWind * 1.35 && s > 0.95) { lowWind = s; mutter('gust'); }
+          still = i.pull || i.dheel || taps !== tapped ? 0 : still + real; tapped = taps;
+          calm = s < 0.45 ? calm + real : 0;
+          if (still > 9 || calm > 4) { still = calm = 0; mutter('idle'); }
+          if ((streetIn -= real) < 0) { streetIn = 5 + Math.random() * 6; mutter('street'); }
+        }
+      }
+      if (me?.contact && !wasTouching) { play.touch(); }
       wasTouching = !!me?.contact;
       buzzIn -= real;
       if (me?.contact && buzzIn <= 0) { buzz(18); buzzIn = 0.12; }
@@ -145,7 +195,7 @@ export default function Game({ mode, save, t, onFinish, onExit, onAgain, onNext 
       hudIn -= real;
       if (hudIn <= 0 || events.length) {
         hudIn = 0.1;
-        setHud({ me, foe: me?.contact ? v.flyers.find((f) => f.id === me.foe) : undefined, top: [...v.flyers].sort((a, b) => b.score - a.score).slice(0, 5), status: session.status, left, ready: true, wind: v.wind });
+        setHud({ me, foe: me?.contact ? v.flyers.find((f) => f.id === me.foe) : undefined, top: [...v.flyers].sort((a, b) => b.score - a.score).slice(0, 5), people: v.flyers.filter((f) => !f.bot && f.id !== session.id), status: session.status, left, ready: true, wind: v.wind });
       }
     };
     // Nothing moves until everything is ready: the first picture the player sees is already smooth.
@@ -156,11 +206,16 @@ export default function Game({ mode, save, t, onFinish, onExit, onAgain, onNext 
       session = join();
       while (!session.view?.flyers.some((f) => f.id === session.id)) { session.update(0); await new Promise((r) => setTimeout(r, 40)); if (gone) return session.close(); }
       await scene.warm(session.view, session.id, show); if (gone) return;
+      taunt.current = (n) => {
+        const cue = say('taunt', undefined, n), { save: s } = props.current;
+        session.taunt?.(n);
+        setSaid({ id: performance.now(), text: cue?.caption ?? linesOf('taunt', s.lang)[n]?.[s.lang] ?? '' });
+      };
       last = performance.now();
       frame = requestAnimationFrame(loop);
       setLoading(null);
     })().catch((e) => { console.error(e); if (!gone) setNoGl(true); });
-    return () => { gone = true; cancelAnimationFrame(frame); removeEventListener('resize', resize); clearTimeout(hold.current); quiet(); session?.close(); scene.dispose(); };
+    return () => { gone = true; cancelAnimationFrame(frame); room.disconnect(); clearTimeout(hold.current); quiet(); session?.close(); scene.dispose(); };
   }, [mode, terrace, school, buzz]);
 
   useEffect(() => {
@@ -176,6 +231,19 @@ export default function Game({ mode, save, t, onFinish, onExit, onAgain, onNext 
     return () => { removeEventListener('keydown', down); removeEventListener('keyup', up); removeEventListener('blur', release); };
   }, [tug, dheel, onExit]);
 
+  const press6 = useCallback((n: number) => {
+    if (resting) return;
+    taunt.current(n); setBoard(false); setResting(true);
+  }, [resting]);
+  useEffect(() => { if (!resting) return; const id = setTimeout(() => setResting(false), TAUNT_PAUSE + 150); return () => clearTimeout(id); }, [resting]);
+  useEffect(() => {
+    if (mode.kind !== 'online') return;
+    const key = (e: KeyboardEvent) => { const n = Number(e.key) - 1; if (!e.repeat && n >= 0 && n < 6 && (e.target as HTMLElement).tagName !== 'INPUT') press6(n); };
+    addEventListener('keydown', key);
+    return () => removeEventListener('keydown', key);
+  }, [mode.kind, press6]);
+  useEffect(() => { if (!said) return; const id = setTimeout(() => setSaid(null), 2600); return () => clearTimeout(id); }, [said]);
+
   useEffect(() => {
     if (!toast) return;
     const id = setTimeout(() => setToast(null), 2000);
@@ -188,7 +256,7 @@ export default function Game({ mode, save, t, onFinish, onExit, onAgain, onNext 
     return `${location.origin}/?c=${c}`;
   };
 
-  const bars = useBars(), me = hud.me;
+  const bars = useBars(), me = hud.me, people = hud.people;
   const press = (act: (on: boolean) => void) => ({
     onPointerDown: (e: React.PointerEvent) => { e.preventDefault(); e.currentTarget.setPointerCapture(e.pointerId); act(true); },
     onPointerUp: () => act(false), onPointerCancel: () => act(false),
@@ -211,7 +279,7 @@ export default function Game({ mode, save, t, onFinish, onExit, onAgain, onNext 
 
       <div className="hud top">
         <button className="ghost" onClick={onExit} aria-label={t('menu')}>‹</button>
-        {bars && <button className="ghost" onClick={() => void goFull()} aria-label={t('full')}><svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" /></svg></button>}
+        {bars === 'tap' && <button className="ghost" onClick={() => void goFull()} aria-label={t('full')}><svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" /></svg></button>}
         <div className="plate">
           <b>{terrace.name}</b><small>{terrace.city}</small>
           {mode.kind === 'festival' && <span className="aim"><em>✂ {me?.cuts ?? 0}/{terrace.goal}</em><em>◈ {me?.loots ?? 0}/{terrace.loots}</em></span>}
@@ -222,6 +290,15 @@ export default function Game({ mode, save, t, onFinish, onExit, onAgain, onNext 
         {mode.kind === 'challenge' && <div className="score time">{Math.ceil(hud.left)}s{mode.rival && <small>{mode.rival.n} {mode.rival.p}</small>}</div>}
       </div>
 
+      {mode.kind === 'online' && !result && (
+        <div className={`hud board6 ${save.swap ? 'swap' : ''}`}>
+          <button className="ghost" aria-expanded={board} aria-label={t('soundboard')} disabled={resting && !board} onClick={() => setBoard(!board)}><svg viewBox="0 0 24 24"><path d="M3 9v6h4l6 5V4L7 9Z" /><path d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" /></svg></button>
+          {board && <div>
+            {linesOf('taunt', save.lang).slice(0, 6).map((c, n) => <button key={c.file} disabled={resting} onClick={() => press6(n)}>{c[save.lang]}</button>)}
+            {people.length > 0 && <p>{t('muteWho')}{people.map((f) => <button key={f.id} aria-pressed={muted.current.has(f.id)} className={muted.current.has(f.id) ? 'off' : ''} onClick={() => { const m = muted.current; if (!m.delete(f.id)) m.add(f.id); setHud((h) => ({ ...h })); }}>{f.name}</button>)}</p>}
+          </div>}
+        </div>
+      )}
       <div className="hud side">
         <div className="wind"><svg viewBox="-12 -12 24 24" style={{ rotate: `${Math.atan2(hud.wind.s, hud.wind.x * 1.4) * -57.3 + 90}deg` }}><path d="M0-9 6 7 0 3.5-6 7Z" /></svg><span><small>{t('wind')}</small>{(hud.wind.s * 5.2).toFixed(1)} m/s</span></div>
         {mode.kind === 'online' && <ol>{hud.top.map((f) => <li key={f.id} className={f.id === me?.id ? 'me' : ''}><i style={{ background: f.design.a }} />{f.name}<b>{f.score}</b></li>)}</ol>}
@@ -242,7 +319,9 @@ export default function Game({ mode, save, t, onFinish, onExit, onAgain, onNext 
         </div>
       )}
       {tip && <div key={tip} className={`hud tip ${school ? 'lesson' : ''}`}>{tip}{school && <span>{LESSONS.map((l, i) => <i key={l} className={i <= lesson ? 'on' : ''} />)}</span>}</div>}
-      {toast && !result && <div key={toast.id} className={`hud toast ${toast.big ? 'big' : ''}`}>{toast.text}</div>}
+      {toast && !result && <div key={toast.id} className={`hud toast ${toast.big ? 'big' : ''} ${toast.text.length > 13 ? 'long' : ''} ${toast.rare ? 'rare' : ''}`}>{toast.text}</div>}
+
+      {said && <div key={said.id} className={`hud said ${result ? 'over' : ''}`}>{said.text}</div>}
 
       {!result && (
         <div className={`hud pad ${save.swap ? 'swap' : ''}`}>

@@ -27,7 +27,8 @@ async function instance(name: string) {
 
 const sockets: WebSocket[] = [];
 function join(url: string, name: string) {
-  return new Promise<{ ws: WebSocket; id: string; view: () => any }>((resolve) => {
+  return new Promise<{ ws: WebSocket; id: string; view: () => any; notes: any[] }>((resolve) => {
+    const notes: any[] = [];
     const ws = new WebSocket(url);
     sockets.push(ws);
     let state: any, id = '';
@@ -35,10 +36,11 @@ function join(url: string, name: string) {
     ws.on('message', (d) => {
       const m = JSON.parse(String(d));
       if (m.type === 'welcome') id = m.id;
+      if (m.type === 'taunt' || m.type === 'rank') notes.push(m);
       if (m.type === 'state') {
         const first = !state?.flyers.some((f: any) => f.id === id);
         state = m.view;
-        if (first && state.flyers.some((f: any) => f.id === id)) resolve({ ws, id, view: () => state });
+        if (first && state.flyers.some((f: any) => f.id === id)) resolve({ ws, id, view: () => state, notes });
       }
     });
   });
@@ -63,6 +65,20 @@ const start = len();
 for (let i = 0; i < 20; i++) { bharat.ws.send(JSON.stringify({ type: 'input', tugs: 0, dheel: true, reel: 0 })); await wait(60); }
 assert.ok(len() > start + 2, `input crosses instances (${start} -> ${len()})`);
 asha.ws.send('not json');
+
+// The soundboard reaches the other instance, once per pause, and only with a real button number.
+for (const n of [2, 3, 'x', 99, -1, 1.5]) bharat.ws.send(JSON.stringify({ type: 'taunt', n }));
+await wait(300);
+for (const p of [asha, bharat]) assert.deepEqual(p.notes.filter((x) => x.type === 'taunt'), [{ type: 'taunt', id: bharat.id, n: 2 }], 'one taunt gets through');
+asha.ws.send(JSON.stringify({ type: 'taunt', n: 5 })); // somebody else has their own pause
+await wait(4900);
+bharat.ws.send(JSON.stringify({ type: 'taunt', n: 4 }));
+await wait(300);
+assert.deepEqual(asha.notes.filter((x) => x.type === 'taunt').map((x) => x.n), [2, 5, 4]);
+
+// Places on a board.
+await store.addScore('p1', 'One', 1, 300); await store.addScore('p2', 'Two', 1, 200);
+assert.deepEqual([await store.place('p1', 'today', 1), await store.place('p2', 'today', 1)].map((x) => x.rank), [1, 2]);
 
 const rest = [];
 for (let i = 0; i < MAX_PLAYERS - 1; i++) rest.push(await join(i % 2 ? A.url : B.url, `P${i}`));

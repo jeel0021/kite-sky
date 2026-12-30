@@ -21,6 +21,8 @@ export interface Store {
   setCheckpoint(room: string, value: string): Promise<void>;
   addScore(pid: string, name: string, terrace: number, points: number): Promise<void>;
   top(range: Range, terrace: number | null): Promise<Score[]>;
+  /** Place on a board, from 1, and how many people are on it. */
+  place(pid: string, range: Range, terrace: number | null): Promise<{ rank: number; of: number }>;
   wallet(pid: string): Promise<Wallet>;
   pay(pid: string, coins: number): Promise<void>;
   /** False when there are not enough coins. */
@@ -67,6 +69,7 @@ function memoryStore(): Store {
     },
     top: async (range, terrace) =>
       [...(boards.get(boardKey(range, terrace)) ?? [])].sort((a, b) => b[1] - a[1]).slice(0, 20).map(([pid, points]) => ({ name: names.get(pid)!, points })),
+    place: async (pid, range, terrace) => { const b = boards.get(boardKey(range, terrace)) ?? new Map<string, number>(), mine = b.get(pid) ?? 0; return { rank: 1 + [...b.values()].filter((v) => v > mine).length, of: b.size }; },
     wallet: async (pid) => structuredClone(open(pid)),
     pay: async (pid, coins) => { open(pid).coins += Math.round(coins); },
     buy: async (pid, item, price) => { const w = open(pid); if (w.items.includes(item)) return true; if (w.coins < price) return false; w.coins -= price; w.items.push(item); return true; },
@@ -121,6 +124,7 @@ function redisStore(url: string): Store {
       const names = await redis.hmget('board:names', ...pids);
       return pids.map((_, i) => ({ name: names[i] ?? '?', points: Number(flat[i * 2 + 1]) }));
     },
+    place: async (pid, range, terrace) => { const key = boardKey(range, terrace), [rank, of] = await Promise.all([redis.zrevrank(key, pid), redis.zcard(key)]); return { rank: (rank ?? of) + 1, of }; },
     wallet: async (pid) => {
       const [h, items] = await Promise.all([redis.hgetall(`w:${pid}`), redis.smembers(`wi:${pid}`)]);
       return { coins: FIRST_COINS + Number(h.coins ?? 0), items: [...FREE_ITEMS, ...items], unlocked: Number(h.unlocked ?? 0) };

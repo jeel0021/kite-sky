@@ -351,6 +351,11 @@ export class Scene {
     for (const s of this.spark) { s.p.set(at.x, at.y, at.z); s.v.set(Math.random() - 0.5, Math.random() - 0.35, Math.random() - 0.5).normalize().multiplyScalar((2 + Math.random() * 9) * far); s.life = 0.35 + Math.random() * 0.6; }
     if (mine) this.people.cheer(2.6);
   }
+  /** The neighbours dance, and the camera gets a small punch. */
+  party(seconds: number) { this.people.cheer(seconds); this.shake = Math.max(this.shake, 0.45); }
+  /** Where the player's ears are, and which way the player looks. */
+  ear() { return { at: this.camera.position, to: this.camera.getWorldDirection(this.facing) }; }
+  private facing = new THREE.Vector3();
   tug() { this.handKick = 1; }
 
   /** Drop resolution when frames come late, step by step; raise it again only when there is a lot of room. */

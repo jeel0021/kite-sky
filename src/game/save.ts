@@ -1,23 +1,31 @@
 // Everything about the player that stays in this browser.
 import { KITES, type Design } from './data';
+import type { MemeMode } from './memes';
 import type { Quality } from './scene';
 
 export type Lang = 'en' | 'hi' | 'gu';
 export type Save = {
   name: string; coins: number; unlocked: number; kites: string[]; manjhas: string[]; kite: string; manjha: string;
-  designs: Record<string, Design>; lang: Lang; swap: boolean; sound: boolean; music: boolean; haptics: boolean; quality: Quality; tutored: boolean; stars: Record<number, number>; secret: string;
+  designs: Record<string, Design>; lang: Lang; swap: boolean; /** 0 to 1 */ musicVol: number; fxVol: number; voiceVol: number; memes: MemeMode; haptics: boolean; quality: Quality; tutored: boolean; stars: Record<number, number>; secret: string;
 };
 
 const fresh = (): Save => ({
   name: '', coins: 50, unlocked: 0, kites: ['gulab'], manjhas: ['gulabi'], kite: 'gulab', manjha: 'gulabi',
-  designs: {}, lang: 'en', swap: false, sound: true, music: true, haptics: true, quality: 'auto', tutored: false, stars: {}, secret: Math.random().toString(36).slice(2) + Date.now().toString(36),
+  designs: {}, lang: 'en', swap: false, musicVol: 0.7, fxVol: 1, voiceVol: 1, memes: 'normal', haptics: true, quality: 'auto', tutored: false, stars: {}, secret: Math.random().toString(36).slice(2) + Date.now().toString(36),
 });
 
 const KEY = 'manjha-sky';
 export function loadSave(): Save {
-  try { return { ...fresh(), ...JSON.parse(localStorage.getItem(KEY) ?? '{}') }; } catch { return fresh(); }
+  try {
+    const old = JSON.parse(localStorage.getItem(KEY) ?? '{}'), s: Save = { ...fresh(), ...old };
+    if (old.music === false && old.musicVol === undefined) s.musicVol = 0; // from the time of simple on and off switches
+    if (old.sound === false && old.fxVol === undefined) s.fxVol = s.voiceVol = 0;
+    return s;
+  } catch { return fresh(); }
 }
 export function storeSave(s: Save) {
   try { localStorage.setItem(KEY, JSON.stringify(s)); } catch { /* private window: play without saving */ }
 }
 export const designOf = (s: Save, kiteId = s.kite): Design => s.designs[kiteId] ?? KITES.find((k) => k.id === kiteId)!.design;
+
+export const levelsOf = (s: Save) => ({ music: s.musicVol, fx: s.fxVol, voice: s.voiceVol, mode: s.memes, lang: s.lang });

@@ -47,7 +47,10 @@ other players see its colours, pattern, sticker and checked text.
 | `src/game/scene.ts` | three.js world |
 | `src/game/env/` | The procedural town, its materials, sky and light, seeded per terrace |
 | `src/game/kites.ts`, `thread.ts`, `people.ts` | Paper kites, manjha, neighbours |
-| `scripts/music/` | Recipes for the two music loops in `public/audio/` |
+| `src/game/memes.ts` | Every meme sound: which moment, how often, how loud a joke. Add a file and one line here |
+| `src/game/director.ts`, `audio.ts` | Who speaks when, and the sound engine |
+| `scripts/memes/` | The script of the voices, and the code that made voices, effects and music |
+| `docs/audio-credits.md` | Source and license of every sound |
 | `public/models/` | Compressed 3D models baked with video-go |
 | `src/game/session.ts` | Solo and online play behind one interface |
 | `src/server/` | Online terraces (`hub.ts`) and shared state (`store.ts`) |

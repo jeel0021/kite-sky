@@ -1,11 +1,20 @@
-// Sound. Music is two loops composed for this game (scripts/music). Everything else is made live with WebAudio, so the
-// wind, the reel and the rasp of a pench follow the line. Neighbours shout with the device's own Indian voices.
+// Sound. The music and most stings were made for this game (scripts/memes); docs/audio-credits.md lists every file.
+// The wind, the reel and the rasp of a pench are made live with WebAudio, so they follow the line.
+import { createDirector, type Cue } from './director';
+import { CLIPS, EFFECTS, RULES, type Clip, type MemeMode, type Moment } from './memes';
+import type { Lang } from './save';
+
+/** Volumes are 0 to 1. */
+export type Levels = { music: number; fx: number; voice: number; mode: MemeMode; lang: Lang };
 let ctx: AudioContext | undefined;
-let sfx: GainNode, music: GainNode, noiseBuf: AudioBuffer, soundOn = true;
+let sfx: GainNode, music: GainNode, duck: GainNode, voice: GainNode, drums: GainNode, noiseBuf: AudioBuffer;
+let levels: Levels = { music: 0.7, fx: 1, voice: 1, mode: 'normal', lang: 'en' };
 type Bed = { gain: GainNode; filter: BiquadFilterNode };
 let wind: Bed, reel: Bed, flutter: Bed, rasp: Bed, crowd: Bed;
 const beds: AudioBufferSourceNode[] = [];
 let tune: AudioBufferSourceNode | undefined, wanted: 'day' | 'night' = 'day', playing = '';
+/** Seconds in one round of each tune. The files are a little longer, so the loop never meets the silence an encoder adds at the ends. */
+const ROUND = { day: (96 * 60) / 118, night: (64 * 60) / 92 };
 const loops = new Map<string, Promise<AudioBuffer>>();
 
 function bed(type: BiquadFilterType, freq: number, q: number, wobble = 0, depth = 0): Bed {
@@ -19,13 +28,15 @@ function bed(type: BiquadFilterType, freq: number, q: number, wobble = 0, depth 
   return { gain, filter };
 }
 
-export function initAudio(sound: boolean, musicOn: boolean) {
+/** Call this from a tap or a key press: browsers only let sound start there. */
+export function initAudio(next: Levels) {
   if (typeof AudioContext === 'undefined') return;
   if (!ctx) {
     ctx = new AudioContext();
-    sfx = ctx.createGain(); music = ctx.createGain();
+    sfx = ctx.createGain(); music = ctx.createGain(); duck = ctx.createGain(); voice = ctx.createGain(); drums = ctx.createGain();
     const limit = ctx.createDynamicsCompressor();
-    sfx.connect(limit); music.connect(limit); limit.connect(ctx.destination);
+    limit.threshold.value = -9; limit.knee.value = 6; limit.ratio.value = 14; limit.attack.value = 0.002; limit.release.value = 0.16;
+    music.connect(duck).connect(limit); sfx.connect(limit); voice.connect(limit); drums.connect(voice); limit.connect(ctx.destination);
     noiseBuf = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate);
     const d = noiseBuf.getChannelData(0);
     for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
@@ -34,29 +45,122 @@ export function initAudio(sound: boolean, musicOn: boolean) {
     flutter = bed('highpass', 1700, 0.7, 21, 0.5); // paper in the wind
     rasp = bed('bandpass', 4600, 4, 13, 0.45); // glass thread on glass thread
     crowd = bed('bandpass', 620, 1.4, 3.1, 0.4); // a town full of people, far away
+    // A phone call or another app can stop the sound. The next touch brings it back.
+    const wake = () => { if (ctx!.state !== 'running') void ctx!.resume(); };
+    for (const e of ['pointerdown', 'touchend', 'keydown']) addEventListener(e, wake, { passive: true });
   }
   void ctx.resume();
-  setVolumes(sound, musicOn);
+  setLevels(next);
 }
-export function setVolumes(sound: boolean, musicOn: boolean) {
-  soundOn = sound;
+export function setLevels(next: Levels) {
+  levels = next;
   if (!ctx) return;
-  sfx.gain.value = sound ? 1 : 0;
-  music.gain.value = musicOn ? 0.3 : 0;
-  if (musicOn) void startTune();
+  sfx.gain.value = next.fx;
+  voice.gain.value = next.voice;
+  music.gain.value = next.music * 0.42;
+  if (next.mode === 'off') stopVoice();
+  if (next.music) void startTune();
 }
 export function setTheme(night: boolean) { wanted = night ? 'night' : 'day'; if (ctx) void startTune(); }
 async function startTune() {
-  if (!ctx || music.gain.value === 0 || playing === wanted) return;
+  if (!ctx || !levels.music || playing === wanted) return;
   const name = (playing = wanted);
   let load = loops.get(name);
-  if (!load) loops.set(name, (load = fetch(`/audio/${name}.m4a`).then((r) => r.arrayBuffer()).then((b) => ctx!.decodeAudioData(b))));
+  if (!load) loops.set(name, (load = sound(`/audio/${name}.m4a`)));
   try {
     const buffer = await load;
     if (playing !== name) return;
     tune?.stop();
-    tune = ctx.createBufferSource(); tune.buffer = buffer; tune.loop = true; tune.connect(music); tune.start();
+    tune = ctx.createBufferSource(); tune.buffer = buffer; tune.loop = true; tune.loopStart = 0.1; tune.loopEnd = 0.1 + ROUND[name]; tune.connect(music); tune.start(0, 0.1);
   } catch { loops.delete(name); if (playing === name) playing = ''; }
+}
+async function sound(url: string) {
+  const r = await fetch(url);
+  if (!r.ok) throw new Error(`${r.status} ${url}`);
+  return ctx!.decodeAudioData(await r.arrayBuffer());
+}
+
+// ---- Meme voices ----
+const pack = new Map<string, AudioBuffer>(), asked = new Set<string>(), director = createDirector();
+/** Fetch the effects and the voices of one language, four at a time. A file that is missing or broken is simply never used. */
+export async function loadMemes(lang: Lang) {
+  if (!ctx) return;
+  const list = [...EFFECTS.map((f) => `fx/${f}`), ...CLIPS.filter((c) => c[lang]).map((c) => `memes/${c.file}`)].filter((f) => !asked.has(f));
+  list.forEach((f) => asked.add(f));
+  await Promise.all([0, 1, 2, 3].map(async () => {
+    for (let f = list.shift(); f; f = list.shift()) { try { pack.set(f, await sound(`/audio/${f}.m4a`)); } catch (e) { console.warn('Sound left out:', String(e)); } }
+  }));
+}
+
+let now: { gain: GainNode; sources: AudioBufferSourceNode[] } | undefined;
+function stopVoice() {
+  if (!ctx || !now) return;
+  const t = ctx.currentTime, old = now;
+  now = undefined;
+  old.gain.gain.cancelScheduledValues(t); old.gain.gain.setTargetAtTime(0, t, 0.012);
+  for (const s of old.sources) s.stop(t + 0.08);
+  director.hush();
+}
+type At = { x: number; y: number; z: number };
+/** Where the player's head is and which way it looks. */
+export function setEar(at: At, to: At) {
+  const l = ctx?.listener;
+  if (!l) return;
+  if (l.positionX) { l.positionX.value = at.x; l.positionY.value = at.y; l.positionZ.value = at.z; l.forwardX.value = to.x; l.forwardY.value = to.y; l.forwardZ.value = to.z; }
+  else { l.setPosition(at.x, at.y, at.z); l.setOrientation(to.x, to.y, to.z, 0, 1, 0); } // older Safari and Firefox
+}
+/** Something happened. Plays the fitting joke at once, or nothing. `roof` is where a neighbour stands, `only` a soundboard button. */
+export function meme(on: Moment, roof?: At, only?: number): Cue | null {
+  if (!ctx || ctx.state !== 'running' || !levels.voice) return null;
+  const t = ctx.currentTime, cue = director.ask(on, t, levels.mode, levels.lang, (c: Clip) => pack.get(`memes/${c.file}`)?.duration ?? 0, only);
+  if (!cue) return null;
+  if (now) { const old = now; old.gain.gain.cancelScheduledValues(t); old.gain.gain.setTargetAtTime(0, t, 0.012); for (const s of old.sources) s.stop(t + 0.08); }
+  const gain = ctx.createGain(), sources: AudioBufferSourceNode[] = [];
+  gain.connect(voice);
+  let out: AudioNode = gain;
+  if (roof && RULES[on].roof) {
+    const p = ctx.createPanner();
+    p.panningModel = 'HRTF'; p.distanceModel = 'inverse'; p.refDistance = 9; p.rolloffFactor = 0.55;
+    if (p.positionX) { p.positionX.value = roof.x; p.positionY.value = roof.y; p.positionZ.value = roof.z; } else p.setPosition(roof.x, roof.y, roof.z);
+    p.connect(gain); out = p;
+  }
+  const start = (name: string, at: number, level: number) => {
+    const buffer = pack.get(name);
+    if (!buffer) return 0;
+    const s = ctx!.createBufferSource(), g = ctx!.createGain();
+    s.buffer = buffer; g.gain.value = level; s.connect(g).connect(out); s.start(at); sources.push(s);
+    return buffer.duration;
+  };
+  let at = t;
+  for (const f of cue.sting) at += start(`fx/${f}`, at, 0.62);
+  const long = start(`memes/${cue.clip.file}`, t + cue.wait, 1), end = Math.max(at, t + cue.wait + long);
+  now = { gain, sources };
+  // The band plays under the voice and comes back when it is done.
+  duck.gain.cancelScheduledValues(t); duck.gain.setTargetAtTime(0.28, t, 0.03); duck.gain.setTargetAtTime(1, end - 0.05, 0.25);
+  dispatchEvent(new CustomEvent('meme', { detail: { on, file: cue.clip.file, sting: cue.sting, rare: cue.rare, cutIn: cue.cutIn, start: t, voice: t + cue.wait, end, late: ctx.baseLatency + (ctx.outputLatency || 0) } }));
+  return cue;
+}
+
+// ---- The tabla of a long pench ----
+const THEKA = ['ge', 'na', 'na', 'ge', 'na', 'na', 'ge', 'na'];
+let beat = 0, nextBeat = 0, hushed = false;
+/** Every frame. `held` is how long the lines have been locked, `left` the health of the weaker line. Just before it parts, everything stops. */
+export function penchDrums(held: number, tension: number, left: number) {
+  if (!ctx || levels.mode === 'off' || !pack.has('fx/na')) return;
+  const t = ctx.currentTime, quietNow = held > 0 && left < 9;
+  if (quietNow !== hushed) {
+    hushed = quietNow;
+    drums.gain.setTargetAtTime(quietNow ? 0 : 1, t, 0.006);
+    if (quietNow) { duck.gain.cancelScheduledValues(t); duck.gain.setTargetAtTime(0, t, 0.02); } else duck.gain.setTargetAtTime(1, t + 0.4, 0.3);
+  }
+  if (held < 1.2 || quietNow) { beat = 0; nextBeat = 0; return; }
+  if (!nextBeat) nextBeat = t;
+  const pace = Math.min(1, tension * 0.75 + Math.min(1, held / 9) * 0.35 + (1 - left / 100) * 0.25); // tighter line, faster hands
+  while (nextBeat < t + 0.06) {
+    const s = ctx.createBufferSource(), g = ctx.createGain(), k = THEKA[beat++ % THEKA.length];
+    s.buffer = pack.get(`fx/${k}`)!; g.gain.value = (0.3 + pace * 0.35) * (beat % 4 === 1 ? 1 : 0.7); s.connect(g).connect(drums); s.start(nextBeat);
+    nextBeat += 0.3 - pace * 0.2;
+  }
 }
 
 export type Air = { wind: number; slide: number; tension: number; speed: number; contact: boolean };
@@ -67,10 +171,10 @@ export function setAir(a: Air) {
   to(wind.gain.gain, Math.max(0, a.wind - 0.5) * 0.12, 0.3); to(wind.filter.frequency, 260 + a.wind * 320, 0.3);
   to(reel.gain.gain, Math.min(0.32, a.slide * 0.03)); to(reel.filter.frequency, 700 + a.slide * 130);
   to(flutter.gain.gain, Math.min(0.035, 0.004 + a.speed * 0.002));
-  to(rasp.gain.gain, a.contact ? 0.16 + Math.min(0.25, a.slide * 0.03) : 0, 0.03); to(rasp.filter.frequency, 3200 + a.tension * 2600);
+  to(rasp.gain.gain, a.contact && !hushed ? 0.16 + Math.min(0.25, a.slide * 0.03) : 0, 0.03); to(rasp.filter.frequency, 3200 + a.tension * 2600);
   to(crowd.gain.gain, 0.03, 1);
 }
-export function quiet() { if (ctx) for (const b of [wind, reel, flutter, rasp, crowd]) b.gain.gain.setTargetAtTime(0, ctx.currentTime, 0.1); }
+export function quiet() { if (!ctx) return; penchDrums(0, 0, 100); for (const b of [wind, reel, flutter, rasp, crowd]) b.gain.gain.setTargetAtTime(0, ctx.currentTime, 0.1); }
 
 function tone(type: OscillatorType, from: number, to: number, at: number, dur: number, vol: number) {
   const o = ctx!.createOscillator(), g = ctx!.createGain();
@@ -108,21 +212,3 @@ export const play = {
   sad: live((t) => { tone('sine', 380, 130, t, 0.8, 0.2); roar(t + 0.1, 0.9, 0.35); }),
   step: live((t) => [784, 1047].forEach((f, i) => tone('triangle', f, f, t + i * 0.09, 0.22, 0.12))),
 };
-
-const SHOUTS: Record<string, { win: string[]; lose: string[]; fight: string[]; other: string[] }> = {
-  hi: { win: ['वो काटा!', 'काट दिया रे!', 'शाबाश बेटा!'], lose: ['अरे, कट गई!', 'कोई बात नहीं, दूसरी उड़ा!'], fight: ['खींच! खींच!', 'ढील दे, ढील!'], other: ['पकड़ो पकड़ो!', 'लूट लो!'] },
-  gu: { win: ['કાપ્યો છે!', 'એ કાપ્યો!', 'જો જો, લપેટ!'], lose: ['અરે, કપાઈ ગયો!', 'બીજો ચગાવ!'], fight: ['ખેંચ! ખેંચ!', 'ઢીલ આપ, ઢીલ!'], other: ['લૂંટો લૂંટો!', 'પકડ પકડ!'] },
-};
-let lastShout = 0;
-/** A neighbour calls out, if this device has a Hindi or Gujarati voice. Silent otherwise. */
-export function shout(kind: 'win' | 'lose' | 'fight' | 'other', prefer: 'gu' | 'hi') {
-  if (!soundOn || typeof speechSynthesis === 'undefined' || Date.now() - lastShout < 2500) return;
-  const voices = speechSynthesis.getVoices(), find = (l: string) => voices.filter((v) => v.lang.toLowerCase().startsWith(l));
-  const lang = find(prefer).length ? prefer : 'hi', own = find(lang);
-  if (!own.length) return;
-  lastShout = Date.now();
-  const list = SHOUTS[lang][kind], u = new SpeechSynthesisUtterance(list[Math.floor(Math.random() * list.length)]);
-  u.voice = own[Math.floor(Math.random() * own.length)]; u.lang = u.voice.lang;
-  u.rate = 1.15 + Math.random() * 0.2; u.pitch = 0.7 + Math.random() * 0.9; u.volume = kind === 'win' ? 0.8 : 0.5;
-  speechSynthesis.speak(u);
-}

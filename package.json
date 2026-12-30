@@ -7,7 +7,7 @@
     "build": "next build",
     "start": "NODE_ENV=production tsx server.ts",
     "typecheck": "tsc --noEmit",
-    "test": "tsx scripts/test-sim.ts && tsx scripts/test-online.ts"
+    "test": "tsx scripts/test-sim.ts && tsx scripts/test-memes.ts && tsx scripts/test-online.ts"
   },
   "dependencies": {
     "@vercel/functions": "^4.0.9",

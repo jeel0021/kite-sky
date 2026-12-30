@@ -2,6 +2,8 @@
 import { TERRACES, type Terrace } from './data';
 import { addBot, addFlyer, applyInput, applyTo, createWorld, drainEvents, fly, kitePos, step, view, type Ev, type Flyer, type Input, type KiteView, type Profile, type View, type World } from './sim';
 
+/** What reaches us from other people besides kites: a soundboard button, or a place in today's top three. */
+export type Note = { type: 'taunt'; id: string; n: number } | { type: 'rank'; id: string; rank: number };
 export type Session = {
   id: string;
   status: 'connecting' | 'live' | 'offline';
@@ -10,7 +12,9 @@ export type Session = {
   world?: World;
   send(input: Input): void;
   /** Advance and return what happened since the last call. */
-  update(dt: number): Ev[];
+  update(dt: number): (Ev | Note)[];
+  /** Press a soundboard button. Only online. */
+  taunt?(n: number): void;
   close(): void;
 };
 
@@ -76,7 +80,7 @@ class Prediction {
 
 export function onlineSession(terrace: number, profile: Profile, secret: string): Session {
   const tab = Math.random().toString(36).slice(2, 10);
-  let ws: WebSocket, closed = false, delay = 500, events: Ev[] = [];
+  let ws: WebSocket, closed = false, delay = 500, events: (Ev | Note)[] = [];
   let retry: ReturnType<typeof setTimeout>, renew: ReturnType<typeof setTimeout>, heard = 0;
   let shots: View[] = [], clock = 0; // `clock` is our estimate of the server's time
   const mine = new Prediction();
@@ -86,6 +90,7 @@ export function onlineSession(terrace: number, profile: Profile, secret: string)
       if (ws.readyState !== WebSocket.OPEN || !s.id) return;
       ws.send(JSON.stringify({ type: 'input', ...mine.send(input) }));
     },
+    taunt(n) { if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'taunt', n })); },
     update(dt) {
       const last = shots.at(-1);
       if (last) {
@@ -123,6 +128,7 @@ export function onlineSession(terrace: number, profile: Profile, secret: string)
       const m = JSON.parse(e.data);
       if (next === ws || m.type === 'state') heard = Date.now();
       if (m.type === 'welcome') s.id = m.id;
+      if ((m.type === 'taunt' || m.type === 'rank') && next === ws) events.push(m);
       if (m.type !== 'state') return;
       if (next !== ws) { if (!old) return; const was = ws; ws = next; was.onclose = null; was.onmessage = null; was.close(); }
       const v = m.view as View;

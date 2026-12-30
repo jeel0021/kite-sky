@@ -4,13 +4,14 @@ import { createHash } from 'node:crypto';
 import type { WebSocket } from 'ws';
 import { TERRACES, cleanDesign, cleanText, kiteById, manjhaById } from '../game/data';
 import { addBot, addFlyer, applyInput, createWorld, drainEvents, loadWorld, saveWorld, step, view, type Input, type Profile, type World } from '../game/sim';
-import type { Store } from './store';
+import { TAUNTS, TAUNT_PAUSE } from '../game/memes';
+import { boardKey, type Store } from './store';
 
 export const MAX_PLAYERS = 10;
 const TICK = 30, STALE = 8000;
 
 /** `since` tells an old socket from the one that replaced it, also when they are on different instances. */
-type Member = { profile: Profile; pid: string; inst: string; seen: number; since: number };
+type Member = { profile: Profile; pid: string; inst: string; seen: number; since: number; /** last use of the soundboard */ said?: number };
 type Client = { id: string; member: Member; heard: number };
 type Room = {
   key: string; terrace: number; clients: Map<WebSocket, Client>; world?: World; remote: boolean;
@@ -26,6 +27,35 @@ export function createHub(store: Store, instance: string) {
   const deliver = (room: Room, message: string) => {
     for (const ws of room.clients.keys()) if (ws.readyState === 1 && ws.bufferedAmount < 256_000) ws.send(message);
   };
+
+  /** Tell everybody on the terrace, on every instance. */
+  const announce = (room: Room, what: object) => {
+    const message = JSON.stringify(what);
+    deliver(room, message);
+    void store.publish(`out:${room.key}`, `${instance}|${message}`).catch(console.error);
+  };
+
+  /** A player who climbs into today's top three hears the band, once a day. With nobody else on the board there is no top three. */
+  const podium = new Map<string, string>();
+  async function honour(room: Room, id: string, pid: string) {
+    const today = boardKey('today', null);
+    if (podium.get(pid) === today) return;
+    const { rank, of } = await store.place(pid, 'today', null);
+    if (rank > 3 || of < 2) return;
+    podium.set(pid, today);
+    announce(room, { type: 'rank', id, rank });
+  }
+
+  /** The soundboard: only a number travels, and each player has to wait between two. */
+  const said = new Map<string, number>();
+  function taunt(room: Room, c: Client, n: unknown) {
+    const t = Date.now();
+    if (!Number.isInteger(n) || (n as number) < 0 || (n as number) >= TAUNTS) return;
+    if (t - Math.max(said.get(c.member.pid) ?? 0, c.member.said ?? 0) < TAUNT_PAUSE) return;
+    said.set(c.member.pid, t); c.member.said = t;
+    if (said.size > 5000) said.clear();
+    announce(room, { type: 'taunt', id: c.id, n });
+  }
 
   /** Make the world's flyers match the room's members, then top up with computer neighbours. */
   async function sync(room: Room) {
@@ -61,7 +91,7 @@ export function createHub(store: Store, instance: string) {
         void store.members(room.key).then((all) => {
           const raw = all[e.by];
           const points = e.type === 'cut' ? 100 : 40;
-          if (raw) { const { pid } = JSON.parse(raw) as Member; return Promise.all([store.addScore(pid, f.name, room.terrace, points), store.pay(pid, points / 5)]); }
+          if (raw) { const { pid } = JSON.parse(raw) as Member; return Promise.all([store.addScore(pid, f.name, room.terrace, points).then(() => honour(room, e.by, pid)), store.pay(pid, points / 5)]); }
         }).catch(console.error);
       }
     }
@@ -169,11 +199,15 @@ export function createHub(store: Store, instance: string) {
             if (gone) { if (!r.clients.size) await shut(r); return; }
             room = r;
             client = { id, member: { profile, pid, inst: instance, seen: Date.now(), since: Date.now() }, heard: Date.now() };
+            const before = (await store.members(key))[id];
+            if (before) client.member.said = (JSON.parse(before) as Member).said; // a reconnect does not reset the pause
             r.clients.set(ws, client);
             await store.setMember(key, id, JSON.stringify(client.member));
             ws.send(JSON.stringify({ type: 'welcome', id, terrace }));
             await housekeeping(r);
           }).catch((e) => { console.error(e); ws.close(1011); });
+        } else if (m?.type === 'taunt' && room && client) {
+          taunt(room, client, m.n);
         } else if (m?.type === 'input' && room && client) {
           const input: Input = { tugs: Number(m.tugs) || 0, pull: m.pull === true, dheel: m.dheel === true, reel: Number(m.reel) || 0, seq: Number.isInteger(m.seq) ? m.seq : undefined };
           if (room.world) applyInput(room.world, client.id, input);
