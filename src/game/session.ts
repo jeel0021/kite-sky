@@ -140,22 +140,26 @@ export function onlineSession(terrace: number, profile: Profile, secret: string)
       s.status = 'live'; delay = 500;
       events.push(...m.events);
     };
-    // When a connection breaks we join again and keep the same kite and score.
-    next.onclose = () => {
-      if (closed || next !== ws) return;
-      s.status = 'offline';
-      clearTimeout(renew);
-      retry = setTimeout(connect, delay);
-      delay = Math.min(8000, delay * 2);
-    };
+    next.onclose = () => { if (next === ws) again(); };
     clearTimeout(renew);
     renew = setTimeout(() => connect(ws), RENEW);
   }
+  /** The connection broke, or went silent: join again and keep the same kite and score. A dead line may never say it closed, so we do not wait for it. */
+  function again() {
+    if (closed) return;
+    const was = ws;
+    was.onclose = was.onmessage = was.onopen = null; was.close();
+    s.status = 'offline';
+    clearTimeout(renew); clearTimeout(retry);
+    retry = setTimeout(connect, delay);
+    delay = Math.min(8000, delay * 2);
+  }
   connect();
   const ping = setInterval(() => {
-    if (ws.readyState !== WebSocket.OPEN) return;
-    if (Date.now() - heard > 6000) ws.close();
-    else ws.send('{"type":"ping"}');
+    const state = ws.readyState;
+    if (state === WebSocket.CLOSING || state === WebSocket.CLOSED) return; // already on its way back
+    if (Date.now() - heard > (state === WebSocket.OPEN ? 4000 : 10_000)) again();
+    else if (state === WebSocket.OPEN) ws.send('{"type":"ping"}');
   }, 2000);
   return s;
 }
