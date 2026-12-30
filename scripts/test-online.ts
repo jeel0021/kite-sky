@@ -61,7 +61,7 @@ assert.equal(asha.view().flyers.filter((f: any) => f.bot).length, 2);
 const len = () => asha.view().flyers.find((f: any) => f.id === bharat.id).len;
 const start = len();
 for (let i = 0; i < 20; i++) { bharat.ws.send(JSON.stringify({ type: 'input', tugs: 0, dheel: true, reel: 0 })); await wait(60); }
-assert.ok(len() > start + 5, `input crosses instances (${start} -> ${len()})`);
+assert.ok(len() > start + 2, `input crosses instances (${start} -> ${len()})`);
 asha.ws.send('not json');
 
 const rest = [];

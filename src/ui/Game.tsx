@@ -7,6 +7,7 @@ import { Scene } from '@/game/scene';
 import { localSession, onlineSession, type Session } from '@/game/session';
 import { MAX_LEN, MIN_LEN, aimAt, type KiteView, type Wind } from '@/game/sim';
 import type { Key } from '@/game/i18n';
+import { goFull, useBars } from './screen';
 import { encodeChallenge, type Mode, type T } from './App';
 
 export type Result = { score: number; cuts: number; loots: number; won: boolean; stars: number };
@@ -187,7 +188,7 @@ export default function Game({ mode, save, t, onFinish, onExit, onAgain, onNext 
     return `${location.origin}/?c=${c}`;
   };
 
-  const me = hud.me;
+  const bars = useBars(), me = hud.me;
   const press = (act: (on: boolean) => void) => ({
     onPointerDown: (e: React.PointerEvent) => { e.preventDefault(); e.currentTarget.setPointerCapture(e.pointerId); act(true); },
     onPointerUp: () => act(false), onPointerCancel: () => act(false),
@@ -210,6 +211,7 @@ export default function Game({ mode, save, t, onFinish, onExit, onAgain, onNext 
 
       <div className="hud top">
         <button className="ghost" onClick={onExit} aria-label={t('menu')}>‹</button>
+        {bars && <button className="ghost" onClick={() => void goFull()} aria-label={t('full')}><svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" /></svg></button>}
         <div className="plate">
           <b>{terrace.name}</b><small>{terrace.city}</small>
           {mode.kind === 'festival' && <span className="aim"><em>✂ {me?.cuts ?? 0}/{terrace.goal}</em><em>◈ {me?.loots ?? 0}/{terrace.loots}</em></span>}

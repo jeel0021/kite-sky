@@ -160,7 +160,7 @@ export class Scene {
       progress(0.95);
       this.draw(); // also draws the shadows, once
       await rest(); if (this.disposed) return;
-      const least = Math.min(this.pixel, this.tier === 'high' ? 1 : 0.8);
+      const least = Math.min(this.pixel, 1); // below one dot per screen point the kites turn to mush
       this.cost();
       if (!this.fixed) for (let i = 0; i < 3; i++) {
         const goal = 12.5, ms = Math.min(this.cost(), this.cost(), this.cost());
@@ -354,6 +354,7 @@ export class Scene {
   tug() { this.handKick = 1; }
 
   /** Drop resolution when frames come late, step by step; raise it again only when there is a lot of room. */
+  private traded?: { fps: number; pixel: number };
   private watchSpeed(dt: number) {
     if (this.fixed || this.time < 3) return;
     this.counted++; this.spent += dt;
@@ -361,7 +362,11 @@ export class Scene {
     const fps = this.counted / this.spent;
     this.counted = this.spent = 0;
     this.slow = fps < (this.tier === 'low' ? 33 : 48) ? this.slow + 1 : 0;
-    if (this.slow >= 2 && this.pixel > 0.75) { this.slow = 0; this.pixel = Math.max(0.75, this.pixel * 0.82); this.renderer.setPixelRatio(this.pixel); this.resize(); }
+    const sharpness = (to: number) => { this.pixel = to; this.renderer.setPixelRatio(to); this.resize(); };
+    if (this.traded) { // did fewer dots buy any speed? If not, the picture was not the problem: give the sharpness back for good.
+      if (fps < this.traded.fps * 1.08) { sharpness(this.traded.pixel); this.slow = -1e9; }
+      this.traded = undefined;
+    } else if (this.slow >= 2 && this.pixel > 1) { this.slow = 0; this.traded = { fps, pixel: this.pixel }; sharpness(Math.max(1, this.pixel * 0.82)); }
   }
 
   render(v: View, me: string, dt: number) {

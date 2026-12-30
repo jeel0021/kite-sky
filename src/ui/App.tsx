@@ -7,6 +7,7 @@ import { paintKite } from '@/game/textures';
 import { artOf } from '@/game/kites';
 import { fromServer, wallet, type Wallet } from '@/game/wallet';
 import { initAudio, setVolumes } from '@/game/audio';
+import { fullOnPhone, goFull } from './screen';
 import Game, { type Result } from './Game';
 
 export type Mode =
@@ -55,6 +56,7 @@ export default function App() {
     runId.current = undefined;
     if (m.kind === 'festival' || m.kind === 'challenge') void wallet(secret, 'start', { terrace: m.terrace }).then((w) => { runId.current = w?.run; });
     initAudio(save.sound, save.music);
+    fullOnPhone();
     setRun((n) => n + 1);
     setMode(m);
   };
@@ -194,7 +196,7 @@ export default function App() {
             </select>
           </label>
           <button onClick={() => start({ kind: 'tutorial', terrace: 0 })}>{t('tutorial')}</button>
-          <button onClick={() => void (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen?.())}>{t('full')}</button>
+          <button onClick={() => void (document.fullscreenElement ? document.exitFullscreen() : goFull())}>{t('full')}</button>
           <p className="small">{t('keys')}</p>
           <p className="small">{t('credits')}</p>
         </section>
