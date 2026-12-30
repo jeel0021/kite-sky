@@ -1,0 +1,1 @@
+{ "name": "Manjha Sky", "short_name": "Manjha Sky", "start_url": "/", "display": "fullscreen", "orientation": "landscape", "background_color": "#2a1650", "theme_color": "#2a1650", "icons": [{ "src": "/icon.webp", "sizes": "512x512", "type": "image/webp" }] }

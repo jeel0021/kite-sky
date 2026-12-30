@@ -1,0 +1,195 @@
+// Online terraces. Each server instance holds its own players' sockets. For every room, the one instance
+// holding the leader lock runs the simulation and the others relay through the store.
+import { createHash } from 'node:crypto';
+import type { WebSocket } from 'ws';
+import { TERRACES, cleanDesign, cleanText, kiteById, manjhaById } from '../game/data';
+import { addBot, addFlyer, applyInput, createWorld, drainEvents, loadWorld, saveWorld, step, view, type Input, type Profile, type World } from '../game/sim';
+import type { Store } from './store';
+
+export const MAX_PLAYERS = 10;
+const TICK = 30, STALE = 8000;
+
+type Member = { profile: Profile; pid: string; inst: string; seen: number };
+type Client = { id: string; member: Member; heard: number };
+type Room = {
+  key: string; terrace: number; clients: Map<WebSocket, Client>; world?: World; remote: boolean;
+  timers: NodeJS.Timeout[]; off: (() => void)[]; closed: boolean; busy: boolean; frame: number;
+};
+
+export function createHub(store: Store, instance: string) {
+  const rooms = new Map<string, Promise<Room>>();
+
+  const deliver = (room: Room, message: string) => {
+    for (const ws of room.clients.keys()) if (ws.readyState === 1 && ws.bufferedAmount < 256_000) ws.send(message);
+  };
+
+  /** Make the world's flyers match the room's members, then top up with computer neighbours. */
+  async function sync(room: Room) {
+    const members = await store.members(room.key);
+    const world = room.world;
+    if (!world) return;
+    const live = new Map<string, Member>();
+    for (const [id, raw] of Object.entries(members)) {
+      const m = JSON.parse(raw) as Member;
+      if (Date.now() - m.seen < STALE) live.set(id, m);
+      else await store.dropMember(room.key, id);
+    }
+    room.remote = [...live.values()].some((m) => m.inst !== instance);
+    for (const f of [...world.flyers.values()]) if (!f.bot && !live.has(f.id)) world.flyers.delete(f.id);
+    const newcomers = [...live].filter(([id]) => !world.flyers.has(id));
+    if (newcomers.length) for (const f of [...world.flyers.values()]) if (f.bot) world.flyers.delete(f.id);
+    for (const [id, m] of newcomers) addFlyer(world, id, m.profile);
+    // Two or three neighbours when few people are online, so nobody waits alone.
+    const want = live.size >= 4 ? 0 : live.size <= 1 ? 3 : 2;
+    const bots = [...world.flyers.values()].filter((f) => f.bot);
+    for (let i = bots.length; i < want; i++) addBot(world, Math.max(0.3, world.terrace.skill * 0.8));
+    for (let i = bots.length; i > want; i--) world.flyers.delete(bots[i - 1].id);
+  }
+
+  function tick(room: Room) {
+    const world = room.world;
+    if (!world) return;
+    step(world, 1 / TICK);
+    const events = drainEvents(world);
+    for (const e of events) {
+      const f = world.flyers.get(e.by);
+      if (f && !f.bot) {
+        void store.members(room.key).then((all) => {
+          const raw = all[e.by];
+          if (raw) return store.addScore((JSON.parse(raw) as Member).pid, f.name, room.terrace, e.type === 'cut' ? 100 : 40);
+        }).catch(console.error);
+      }
+    }
+    room.frame++;
+    if (room.frame % 2 && !events.length) return; // 15 pictures a second, at once when something happens
+    const message = JSON.stringify({ type: 'state', view: view(world), events });
+    deliver(room, message);
+    if (room.remote) void store.publish(`out:${room.key}`, `${instance}|${message}`).catch(console.error);
+  }
+
+  /** Once a second: keep or take the leader lock, refresh members, save a checkpoint. */
+  async function housekeeping(room: Room) {
+    if (room.busy || room.closed) return;
+    room.busy = true;
+    try {
+      for (const [ws, c] of room.clients) {
+        if (Date.now() - c.heard > STALE) { ws.terminate(); continue; }
+        c.member.seen = Date.now();
+        await store.setMember(room.key, c.id, JSON.stringify(c.member));
+      }
+      if (room.closed) return;
+      if (await store.lead(room.key, instance)) {
+        if (!room.world) {
+          const saved = await store.getCheckpoint(room.key);
+          room.world = saved ? loadWorld(TERRACES[room.terrace], JSON.parse(saved)) : createWorld(TERRACES[room.terrace], Math.floor(Math.random() * 1e9));
+        }
+        await sync(room);
+        if (store.shared && room.world) await store.setCheckpoint(room.key, JSON.stringify(saveWorld(room.world)));
+      } else room.world = undefined;
+    } catch (e) {
+      console.error(e);
+    } finally {
+      room.busy = false;
+    }
+  }
+
+  function open(key: string, terrace: number) {
+    let found = rooms.get(key);
+    if (found) return found;
+    found = (async () => {
+      const room: Room = { key, terrace, clients: new Map(), remote: false, timers: [], off: [], closed: false, busy: false, frame: 0 };
+      room.off.push(await store.subscribe(`out:${key}`, (m) => {
+        const cut = m.indexOf('|');
+        if (m.slice(0, cut) !== instance) deliver(room, m.slice(cut + 1));
+      }));
+      room.off.push(await store.subscribe(`in:${key}`, (m) => {
+        const { id, input } = JSON.parse(m) as { id: string; input: Input };
+        if (room.world) applyInput(room.world, id, input);
+      }));
+      room.timers.push(setInterval(() => tick(room), 1000 / TICK), setInterval(() => void housekeeping(room), 1000));
+      return room;
+    })();
+    rooms.set(key, found);
+    return found;
+  }
+
+  async function shut(room: Room) {
+    room.closed = true;
+    room.timers.forEach(clearInterval);
+    room.off.forEach((f) => f());
+    rooms.delete(room.key);
+    room.world = undefined;
+    await store.release(room.key, instance);
+  }
+
+  async function pickRoom(terrace: number, id: string) {
+    for (let n = 0; ; n++) {
+      const key = `${terrace}-${n}`;
+      const live = Object.entries(await store.members(key)).filter(([, v]) => Date.now() - (JSON.parse(v) as Member).seen < STALE);
+      if (live.length < MAX_PLAYERS || live.some(([k]) => k === id)) return key;
+    }
+  }
+
+  // Joins run one at a time so two newcomers cannot both take the last place.
+  let queue: Promise<unknown> = Promise.resolve();
+  const inTurn = <T>(fn: () => Promise<T>) => { const p = queue.then(fn, fn); queue = p.catch(() => {}); return p; };
+
+  return {
+    connect(ws: WebSocket) {
+      let room: Room | undefined;
+      let client: Client | undefined;
+      let joining = false, gone = false, count = 0, windowStart = Date.now();
+      ws.on('error', () => ws.terminate());
+      ws.on('message', (raw) => {
+        if (Date.now() - windowStart > 1000) { windowStart = Date.now(); count = 0; }
+        if (++count > 60) return;
+        let m: any;
+        try { m = JSON.parse(String(raw)); } catch { return; }
+        if (client) client.heard = Date.now();
+        if (m?.type === 'join' && !joining) {
+          joining = true;
+          void inTurn(async () => {
+            const terrace = Number.isInteger(m.terrace) && TERRACES[m.terrace] ? (m.terrace as number) : 0;
+            // The browser keeps a secret; only its hash is stored. The tab id lets a reconnect keep its kite.
+            const hash = (s: string) => createHash('sha256').update(s).digest('hex');
+            const pid = hash(String(m.secret)).slice(0, 16);
+            const id = hash(`${m.secret}:${m.tab}`).slice(0, 8);
+            const kite = kiteById(String(m.kiteId));
+            const profile: Profile = { name: cleanText(m.name) || 'Patangbaaz', kiteId: kite.id, manjhaId: manjhaById(String(m.manjhaId)).id, design: cleanDesign(m.design, kite.design) };
+            const key = await pickRoom(terrace, id);
+            const r = await open(key, terrace);
+            if (gone) { if (!r.clients.size) await shut(r); return; }
+            room = r;
+            client = { id, member: { profile, pid, inst: instance, seen: Date.now() }, heard: Date.now() };
+            r.clients.set(ws, client);
+            await store.setMember(key, id, JSON.stringify(client.member));
+            ws.send(JSON.stringify({ type: 'welcome', id, terrace }));
+            await housekeeping(r);
+          }).catch((e) => { console.error(e); ws.close(1011); });
+        } else if (m?.type === 'input' && room && client) {
+          const input: Input = { tugs: Number(m.tugs) || 0, dheel: m.dheel === true, reel: Number(m.reel) || 0 };
+          if (room.world) applyInput(room.world, client.id, input);
+          else void store.publish(`in:${room.key}`, JSON.stringify({ id: client.id, input })).catch(console.error);
+        }
+      });
+      ws.on('close', () => {
+        gone = true;
+        const r = room, c = client;
+        if (!r || !c) return;
+        r.clients.delete(ws);
+        void (async () => {
+          // A reconnect with the same id may already have replaced this socket.
+          if (![...r.clients.values()].some((o) => o.id === c.id)) await store.dropMember(r.key, c.id);
+          if (!r.clients.size) await shut(r);
+          else await housekeeping(r);
+        })().catch(console.error);
+      });
+    },
+    async close() {
+      for (const p of [...rooms.values()]) await shut(await p);
+    },
+  };
+}
+
+const g = globalThis as { __hub?: ReturnType<typeof createHub> };
+export const hubFor = (store: Store, instance: string) => (g.__hub ??= createHub(store, instance));

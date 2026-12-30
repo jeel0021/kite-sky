@@ -1,0 +1,45 @@
+# Manjha Sky
+
+An original 3D rooftop kite-fighting game. Next.js, three.js, multiplayer over WebSockets.
+
+## Run it
+
+```bash
+npm install
+npm run dev      # http://localhost:3000, online play included, no database needed
+npm test         # simulation and two-instance multiplayer checks
+npm run build
+```
+
+## Put it on Vercel
+
+1. Import this repository in Vercel. The Next.js preset is enough.
+2. Keep **Fluid compute** on (the default for new projects). WebSockets need it.
+3. Add **Redis** (Storage → Marketplace → Upstash Redis, or any Redis) so that `REDIS_URL` or `KV_URL` is set.
+4. Redeploy.
+
+Without Redis the site works, but two players can land on different server instances and not see each
+other, and leaderboard scores are lost when an instance stops.
+
+Redis use: a few commands per second for each busy terrace. Game pictures (15 a second) go through
+Redis only when a terrace's players are spread over more than one instance. Check your plan's limits.
+
+`npm run dev` uses `server.ts`. Vercel does not: it runs `src/app/api/ws/route.ts`. Plain `next dev`
+cannot upgrade WebSockets, so use `npm run dev`.
+
+## Play
+
+Your kite spins by itself. Tap **KHENCH** (Space, W, or tap the sky) when its nose points the way you
+want. Hold **DHEEL** (S, D, or right click) to let line out. Cross another line and keep yours moving.
+
+## Layout
+
+| Path | Holds |
+|---|---|
+| `src/game/sim.ts` | The whole game rules. No DOM. Runs in the browser and on the server |
+| `src/game/data.ts` | Kites, manjha, terraces |
+| `src/game/scene.ts` | three.js world |
+| `src/game/session.ts` | Solo and online play behind one interface |
+| `src/server/` | Online terraces (`hub.ts`) and shared state (`store.ts`) |
+| `src/ui/` | Menus and HUD |
+| `public/art/` | All pictures, WebP |
