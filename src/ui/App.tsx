@@ -180,7 +180,7 @@ export default function App() {
       )}
 
       {screen === 'design' && <section className="panel">{head('design')}<Designer save={save} update={update} t={t} /></section>}
-      {screen === 'board' && <section className="panel">{head('board')}<Board t={t} /></section>}
+      {screen === 'board' && <section className="panel">{head('board')}<Board t={t} secret={secret} /></section>}
       {screen === 'settings' && (
         <section className="panel narrow">
           {head('settings')}
@@ -267,16 +267,20 @@ function Designer({ save, update, t }: { save: Save; update: (p: Partial<Save>) 
   );
 }
 
-function Board({ t }: { t: T }) {
+function Board({ t, secret }: { t: T; secret: string }) {
   const [range, setRange] = useState<'today' | 'week' | 'all'>('today');
   const [terrace, setTerrace] = useState('');
-  const [data, setData] = useState<{ rows: { name: string; points: number }[]; saved: boolean } | null>(null);
+  const [data, setData] = useState<{ rows: { name: string; points: number }[]; me?: { rank: number; of: number } | null; saved: boolean } | null>(null);
   useEffect(() => {
     let live = true;
     setData(null);
-    fetch(`/api/board?range=${range}${terrace && `&terrace=${terrace}`}`).then((r) => r.json()).then((d) => live && setData(d)).catch(() => live && setData({ rows: [], saved: true }));
-    return () => { live = false; };
-  }, [range, terrace]);
+    // The board knows players by a fingerprint of their secret, never by the secret itself.
+    const who = crypto.subtle?.digest('SHA-256', new TextEncoder().encode(secret)).then((d) => [...new Uint8Array(d)].slice(0, 8).map((b) => b.toString(16).padStart(2, '0')).join('')).catch(() => '') ?? Promise.resolve('');
+    const ask = () => who.then((pid) => fetch(`/api/board?range=${range}&pid=${pid}${terrace && `&terrace=${terrace}`}`)).then((r) => r.json()).then((d) => live && setData(d)).catch(() => live && setData((old) => old ?? { rows: [], saved: true }));
+    void ask();
+    const again = setInterval(ask, 5000); // scores move while you look
+    return () => { live = false; clearInterval(again); };
+  }, [range, terrace, secret]);
   return (
     <div className="boardlist">
       <div className="row">
@@ -286,7 +290,8 @@ function Board({ t }: { t: T }) {
           {TERRACES.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
         </select>
       </div>
-      {!data ? <p>…</p> : data.rows.length ? <ol>{data.rows.map((r, i) => <li key={i}><span>{r.name}</span><b>{r.points}</b></li>)}</ol> : <p>{t('empty')}</p>}
+      {!data ? <p>…</p> : data.rows.length ? <ol>{data.rows.map((r, i) => <li key={i} className={data.me?.rank === i + 1 ? 'me' : ''}><i>{i + 1}</i><span>{r.name}</span><b>{r.points}</b></li>)}</ol> : <p>{t('empty')}</p>}
+      {data?.me && <p className="small">{t('yourPlace', { n: data.me.rank, m: data.me.of })}</p>}
       {data && !data.saved && <p className="small warn">{t('tempBoard')}</p>}
     </div>
   );

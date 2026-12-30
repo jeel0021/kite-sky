@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import type { Terrace } from './data';
 import { kiteById, manjhaById } from './data';
-import { cross, depth, EYE, gaze, HAND, mulberry, type KiteView, type Vec, type View } from './sim';
+import { EYE, gaze, HAND, mulberry, nearest, round, sight, type KiteView, type Vec, type View } from './sim';
 import { buildCity } from './env/city';
 import type { Kind } from './env/batch';
 import { loadTexture, loads, makeMaterials, settled, type MaterialName, type Tier } from './env/materials';
@@ -52,13 +52,6 @@ function nameTag(text: string, colour: string) {
 
 type Rope = { f: KiteView; o: KiteObj; hand: THREE.Vector3 };
 const bent = new THREE.Vector3(); // scratch
-type Dot = { x: number; y: number };
-/** How far along a..b the point nearest to c..d is, for two lines that do not cross. */
-function near(a: Dot, b: Dot, c: Dot, d: Dot) {
-  const gap = (p: Dot, q: Dot, r: Dot): [number, number] => { const x = r.x - q.x, y = r.y - q.y, t = Math.min(1, Math.max(0, ((p.x - q.x) * x + (p.y - q.y) * y) / (x * x + y * y || 1))); return [Math.hypot(p.x - q.x - x * t, p.y - q.y - y * t), t]; };
-  const [toC, tc] = gap(c, a, b), [toD, td] = gap(d, a, b), [fromA] = gap(a, c, d), [fromB] = gap(b, c, d), best = Math.min(toC, toD, fromA, fromB);
-  return best === toC ? tc : best === toD ? td : best === fromA ? 0 : 1;
-}
 const rest = () => new Promise<void>((r) => setTimeout(r));
 
 /** Where the line lies in each hand picture, in pixels of 768: `line` leaves for the kite, `tail` comes from the reel. */
@@ -76,7 +69,7 @@ export class Scene {
   private loose = new Map<number, LooseObj>();
   private flag!: THREE.Mesh<THREE.PlaneGeometry>;
   private birds!: THREE.InstancedMesh;
-  private birdPath: { r: number; h: number; p: number; s: number; z: number }[] = [];
+  private birdPath: { r: number; h: number; p: number; s: number; way: number; far: number }[] = [];
   private lanterns: { mesh: THREE.InstancedMesh; halo: THREE.Points; at: { x: number; z: number; phase: number }[] } | null = null;
   private sparks!: THREE.Points;
   private spark: { p: THREE.Vector3; v: THREE.Vector3; life: number }[] = Array.from({ length: 70 }, () => ({ p: V(0, -500), v: V(), life: 0 }));
@@ -90,7 +83,8 @@ export class Scene {
   private tailAt = new THREE.Vector2(...GRIPS.hold.tail);
   private gripTo = new THREE.Vector2();
   private dye = { value: new THREE.Color('#ff2f92') };
-  private look = V(0, 12, -40);
+  private behind: THREE.Object3D[] = []; // the half of the town at our back
+  private look = { yaw: 0, pitch: 0 };
   private shake = 0;
   private time = 0;
   private intro = 0;
@@ -126,7 +120,7 @@ export class Scene {
       this.buildTown(alive);
       await rest(); if (this.disposed) return;
 
-      this.scene.add(this.factory.crowd(this.tier === 'low' ? 60 : 170, rand, ['#d6336c', '#e8a317', '#2f74c0', '#3a9d5d', '#7a3fa0', '#f2ede2', '#d9480f', '#222222', '#c92a2a'], this.homes));
+      this.scene.add(this.factory.crowd(this.tier === 'low' ? 26 : 44, rand, ['#d6336c', '#e8a317', '#2f74c0', '#3a9d5d', '#7a3fa0', '#f2ede2', '#d9480f', '#222222', '#c92a2a']));
       this.buildFlag(alive);
       this.buildBirds(rand, night, alive);
       if (night) this.buildLanterns(rand);
@@ -201,7 +195,9 @@ export class Scene {
       shade: new THREE.MeshBasicMaterial({ color: '#0d0805', map: null, alphaMap: softBox(), transparent: true, opacity: 0.5, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }),
     };
     const material = (kind: Kind) => own[kind] ?? tile(kind as MaterialName);
-    this.scene.add(city.far.build(material, false), city.near.build(material, true));
+    const far = city.far.build(material, false), street = city.street.build(material, true);
+    this.scene.add(far, street, city.ours.build(material, true));
+    for (const side of [far, street]) { const twin = side.clone(); twin.rotation.y = Math.PI; twin.position.z = 1; this.scene.add(twin); this.behind.push(twin); }
 
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
@@ -211,10 +207,10 @@ export class Scene {
     sun.castShadow = true;
     sun.shadow.mapSize.set(size, size);
     sun.shadow.bias = -0.0006; sun.shadow.normalBias = 0.05; sun.shadow.radius = 2.5;
-    sun.target.position.set(0, -4, -24);
+    sun.target.position.set(0, -4, 0);
     sun.position.copy(this.sky.sunDir).multiplyScalar(130).add(sun.target.position);
-    Object.assign(sun.shadow.camera, { left: -56, right: 56, top: 46, bottom: -46, near: 1, far: 280 });
-    placeProps(this.scene, city.props, alive, (p) => p.z > -62, () => (this.renderer.shadowMap.needsUpdate = true));
+    Object.assign(sun.shadow.camera, { left: -62, right: 62, top: 60, bottom: -60, near: 1, far: 300 });
+    placeProps(this.scene, city.props, alive, (p) => Math.abs(p.z) < 62, () => (this.renderer.shadowMap.needsUpdate = true));
 
     // Wires sag; all of them are one object.
     const pts: number[] = [];
@@ -237,7 +233,7 @@ export class Scene {
     city.people.forEach((p, i) => feet.setMatrixAt(i, at.makeTranslation(p.x, p.y + 0.025, p.z)));
     feet.renderOrder = 1;
     this.scene.add(feet);
-    this.homes = this.people.crowd(city.people, mulberry(t.id + 91));
+    this.people.crowd(city.people);
     const stock = ['neela', 'mirchi', 'kesar'];
     city.spare.forEach((s, i) => {
       const k = kiteById(stock[i]), face = this.factory.mesh(k.design, null);
@@ -268,7 +264,7 @@ export class Scene {
     this.birds = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1), mat, Math.max(1, n));
     this.birds.count = n; this.birds.visible = false; this.birds.frustumCulled = false; this.birds.renderOrder = 1;
     const phase = new Float32Array(Math.max(1, n));
-    for (let i = 0; i < n; i++) { phase[i] = rand(); this.birdPath.push({ r: 14 + rand() * 50, h: 18 + rand() * 45, p: rand() * 7, s: (0.1 + rand() * 0.12) * (rand() < 0.5 ? 1 : -1), z: -60 - rand() * 90 }); }
+    for (let i = 0; i < n; i++) { phase[i] = rand(); this.birdPath.push({ r: 14 + rand() * 50, h: 18 + rand() * 45, way: ((i + rand()) / n) * Math.PI * 2, p: rand() * 7, s: (0.1 + rand() * 0.12) * (rand() < 0.5 ? 1 : -1), far: 60 + rand() * 90 }); }
     this.birds.geometry.setAttribute('phase', new THREE.InstancedBufferAttribute(phase, 1));
     loadTexture('birds', (t) => { if (!alive()) return t.dispose(); mat.uniforms.map.value = t; this.birds.visible = true; });
     this.scene.add(this.birds);
@@ -276,8 +272,8 @@ export class Scene {
 
   /** Tukkals: paper lanterns carried up the line of a white kite, the sign of Uttarayan night. */
   private buildLanterns(rand: () => number) {
-    const strings = 7, per = 7, n = strings * per, at: { x: number; z: number; phase: number }[] = [];
-    for (let s = 0; s < strings; s++) at.push({ x: (rand() - 0.5) * 130, z: -45 - rand() * 90, phase: rand() * 7 });
+    const strings = 12, per = 7, n = strings * per, at: { x: number; z: number; phase: number }[] = [];
+    for (let s = 0; s < strings; s++) { const way = ((s + rand() * 0.7) / strings) * Math.PI * 2, d = 55 + rand() * 80; at.push({ x: Math.sin(way) * d, z: -Math.cos(way) * d, phase: rand() * 7 }); }
     const mesh = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.34, 0.25, 0.72, 8, 1, true), new THREE.MeshBasicMaterial({ color: '#ffb861', side: THREE.DoubleSide, toneMapped: false, fog: false }), n);
     mesh.frustumCulled = false;
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(n * 3), 3));
@@ -355,6 +351,8 @@ export class Scene {
   party(seconds: number) { this.people.cheer(seconds); this.shake = Math.max(this.shake, 0.45); }
   /** Where the player's ears are, and which way the player looks. */
   ear() { return { at: this.camera.position, to: this.camera.getWorldDirection(this.facing) }; }
+  /** Which way the player looks, round from straight ahead. */
+  get yaw() { return this.look.yaw; }
   private facing = new THREE.Vector3();
   tug() { this.handKick = 1; }
 
@@ -393,13 +391,18 @@ export class Scene {
     const eye = V(base.hx + EYE.x, base.hy + EYE.y, base.hz + EYE.z), own = this.kites.get(me), flying = own && mine && !mine.down;
     const { pitch, yaw } = flying ? gaze(own.pos, eye) : { pitch: 0.06, yaw: 0 };
     const ease = 1 - (1 - this.intro) ** 3, p = -0.2 + (pitch + 0.2) * ease; // the game opens on the terrace, then looks up
-    this.look.lerp(V(eye.x + Math.sin(yaw) * 40, eye.y + Math.tan(p) * 40, eye.z - Math.cos(yaw) * 40), this.intro < 1 ? 1 : 1 - Math.exp(-dt * 2.6));
+    const turn = this.intro < 1 ? 1 : 1 - Math.exp(-dt * 2.6); // the head turns, however far round the kite has gone
+    this.look.yaw += (round(this.look.yaw, yaw) - this.look.yaw) * turn; this.look.pitch += (p - this.look.pitch) * turn;
     this.focus += ((mine?.contact ? 1 : 0) - this.focus) * (1 - Math.exp(-dt * 3)); // lean in while lines are locked
     if (Math.abs(this.camera.fov - this.fov * (1 - 0.12 * this.focus)) > 0.01) { this.camera.fov = this.fov * (1 - 0.12 * this.focus); this.camera.updateProjectionMatrix(); }
     this.shake *= Math.exp(-dt * 5);
     const sh = this.shake * 0.05 + (mine?.contact ? 0.006 + mine.tension * 0.004 : 0);
     this.camera.position.copy(eye).add(V(Math.sin(this.time * 0.9) * 0.012 + Math.sin(this.time * 47) * sh, Math.sin(this.time * 1.3) * 0.012 + Math.cos(this.time * 53) * sh, 0));
-    this.camera.lookAt(this.look);
+    this.camera.rotation.set(this.look.pitch, -this.look.yaw, 0, 'YXZ');
+    this.sky.face(this.look.yaw);
+    // Looking ahead, the half of the town at our back costs nothing. Shadows are drawn from all of it, once.
+    const wide = Math.atan(Math.tan((this.camera.fov * Math.PI) / 360) * this.camera.aspect) + 0.3, hide = eye.z < 8 && Math.abs(round(0, this.look.yaw)) + wide < Math.PI / 2 && !this.renderer.shadowMap.needsUpdate;
+    for (const o of this.behind) o.visible = !hide;
     this.camera.updateMatrixWorld();
     const grip = this.placeHands(mine, dt);
 
@@ -448,12 +451,13 @@ export class Scene {
       const len = hand.distanceTo(o.pos), end = o.pos, { p, t, k: held } = o.hook;
       const slack = Math.max(0.004, 0.044 * Math.exp(-f.tension * 3)) * (1 - held * 0.7), drift = v.wind.x * 0.007 * Math.exp(-f.tension * 1.5) * (1 - held);
       const hum = f.contact ? 0.0009 * len : f.power > 0.5 ? 0.02 * f.power : 0, time = this.time;
+      const flat = Math.hypot(end.x - hand.x, end.z - hand.z) || 1, ax = (hand.z - end.z) / flat, az = (end.x - hand.x) / flat; // sideways, whichever way the line runs
       const look = o.line.material.uniforms; // a line in a pench stands out
       look.minPx.value = f.id === me ? 1.9 : 1.15 + held * 0.9; look.opacity.value = f.id === me ? 1 : 0.85 + held * 0.15;
       o.line.lay((s, out) => {
         const bow = Math.sin(Math.PI * s);
         out.lerpVectors(hand, end, s);
-        out.y -= bow * len * slack; out.x += bow * len * drift + (hum ? Math.sin(s * 34 - time * 70) * hum * bow : 0);
+        out.y -= bow * len * slack; const off = bow * len * drift + (hum ? Math.sin(s * 34 - time * 70) * hum * bow : 0); out.x += off * ax; out.z += off * az;
         if (held > 0.01) { if (s < t) bent.lerpVectors(hand, p, s / t); else bent.lerpVectors(p, end, (s - t) / (1 - t)); out.lerp(bent, held); }
       });
     }
@@ -461,7 +465,7 @@ export class Scene {
     this.nose.visible = !!(lead && flying);
     if (lead) { this.nose.quaternion.copy(lead.group.quaternion); this.nose.position.set(0, 1.75, 0).applyQuaternion(lead.group.quaternion).add(lead.pos); }
     for (const [id, o] of this.kites) if (!o.seen) { this.drop(o.group, o.line, o.label); this.kites.delete(id); }
-    this.people.update(dt, fliers, this.camera);
+    this.people.update(dt, fliers);
     this.moveLoose(v, k, dt);
     this.moveSparks(v, dt);
     this.moveFlag(v);
@@ -472,25 +476,21 @@ export class Scene {
   private crossLines(v: View, me: string, ropes: Rope[], dt: number) {
     const hooks = this.hooks; hooks.length = 0;
     for (const { o } of ropes) o.hook.on = false;
-    const see = (q: THREE.Vector3) => { const d = Math.max(0.05, -bent.copy(q).applyMatrix4(this.camera.matrixWorldInverse).z); bent.copy(q).project(this.camera); return { x: bent.x * this.camera.aspect, y: bent.y, d }; };
+    const eye = this.camera.position, right = V().setFromMatrixColumn(this.camera.matrixWorld, 0), off = (q: THREE.Vector3) => q.clone().sub(eye);
     for (const c of v.contacts) {
       const a = ropes.find((r) => r.f.id === c.a), b = ropes.find((r) => r.f.id === c.b);
       if (!a || !b) continue;
-      const a0 = see(a.hand), a1 = see(a.o.pos), b0 = see(b.hand), b1 = see(b.o.pos), hit = cross(a0, a1, b0, b1);
+      const a0 = off(a.hand), a1 = off(a.o.pos), b0 = off(b.hand), b1 = off(b.o.pos), hit = sight(a0, a1, b0, b1);
       const push = Math.max(-1, Math.min(1, b.f.tension + b.f.slide * 0.06 - a.f.tension - a.f.slide * 0.06)), shiver = Math.sin(this.time * 58) * 0.004;
+      // When the drawn lines just miss each other, both lean over to the place where the rules say they touch.
+      const way = hit ? null : V(c.x, c.y, c.z).sub(eye).normalize();
       [a, b].forEach((r, i) => {
         const h = r.o.hook, [from, to] = i ? [b0, b1] : [a0, a1];
-        // When the drawn lines just miss each other, both lean over to the middle of the gap.
-        const s = hit ? hit[i] : near(i ? b0 : a0, i ? b1 : a1, i ? a0 : b0, i ? a1 : b1);
-        h.t = Math.min(0.97, Math.max(0.03, depth(s, from, to)));
+        h.t = Math.min(0.97, Math.max(0.03, hit ? hit[i] : nearest(way!, from, to)[0]));
         h.p.lerpVectors(r.hand, r.o.pos, h.t);
-        const d = Math.max(0.3, -bent.copy(h.p).applyMatrix4(this.camera.matrixWorldInverse).z);
-        if (!hit) {
-          const o = i ? { x: a0.x + (a1.x - a0.x) * near(a0, a1, b0, b1), y: a0.y + (a1.y - a0.y) * near(a0, a1, b0, b1) } : { x: b0.x + (b1.x - b0.x) * near(b0, b1, a0, a1), y: b0.y + (b1.y - b0.y) * near(b0, b1, a0, a1) };
-          const px = from.x + (to.x - from.x) * s, py = from.y + (to.y - from.y) * s, k = d * Math.tan((this.camera.fov * Math.PI) / 360) * 0.5;
-          h.p.addScaledVector(bent.setFromMatrixColumn(this.camera.matrixWorld, 0), (o.x - px) * k).addScaledVector(bent.setFromMatrixColumn(this.camera.matrixWorld, 1), (o.y - py) * k);
-        }
-        h.p.y += d * shiver; h.p.x += d * push * 0.022 * Math.sign(b1.x - a1.x || 1);
+        const d = Math.max(0.3, h.p.distanceTo(eye));
+        if (way) h.p.copy(eye).addScaledVector(way, d);
+        h.p.y += d * shiver; h.p.addScaledVector(right, d * push * 0.022 * Math.sign(right.dot(b1) - right.dot(a1) || 1));
         h.on = true;
       });
       const mine = a.f.id === me || b.f.id === me, seen = b.f.id === me ? b : a;
@@ -500,7 +500,6 @@ export class Scene {
     for (const { o } of ropes) o.hook.k += ((o.hook.on ? 1 : 0) - o.hook.k) * (1 - Math.exp(-dt * 16));
   }
   private hooks: THREE.Vector3[] = [];
-  private homes: { at: THREE.Vector3; phase: number }[] = [];
 
   /** Both hands belong to the camera. Returns where the line leaves the fingers, in the world. */
   private placeHands(mine: KiteView | undefined, dt: number) {
@@ -554,7 +553,7 @@ export class Scene {
       m.face.rotation.set(Math.sin(l.t * 2.6) * 0.9 - 0.4, Math.sin(l.t * 1.7) * 0.9, l.t * 1.5 + Math.sin(l.t * 2) * 1.1);
       m.trail[0].copy(m.pos);
       for (let i = 1; i < m.trail.length; i++) {
-        const q = m.trail[i]; q.y -= dt * 2.2; q.x -= v.wind.x * dt * 1.5; q.z += dt * 1.2;
+        const q = m.trail[i]; q.y -= dt * 2.2; q.x -= (v.wind.x * 1.5 * Math.cos(l.out) + 1.2 * Math.sin(l.out)) * dt; q.z += (1.2 * Math.cos(l.out) - v.wind.x * 1.5 * Math.sin(l.out)) * dt;
         const d = q.distanceTo(m.trail[i - 1]);
         if (d > 0.62) q.lerp(m.trail[i - 1], 1 - 0.62 / d);
       }
@@ -594,7 +593,7 @@ export class Scene {
   private moveSkyLife(dt: number) {
     (this.birds.material as THREE.ShaderMaterial).uniforms.time.value += dt;
     this.birdPath.forEach((b, i) => {
-      const a = this.time * b.s + b.p, x = Math.cos(a) * b.r, z = b.z + Math.sin(a) * b.r * 0.6;
+      const a = this.time * b.s + b.p, x = Math.sin(b.way) * b.far + Math.cos(a) * b.r, z = -Math.cos(b.way) * b.far + Math.sin(a) * b.r;
       this.q.copy(this.camera.quaternion).multiply(new THREE.Quaternion().setFromAxisAngle(V(0, 0, 1), Math.sin(a) * 0.5));
       this.birds.setMatrixAt(i, this.m4.compose(V(x, b.h + Math.sin(a * 2.3) * 3, z), this.q, V(2.4, 2.4, 2.4)));
     });

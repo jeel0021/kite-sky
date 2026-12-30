@@ -92,14 +92,14 @@ export class KiteFactory {
   }
 
   /** Kites of other families all over town: one draw call, each on its own small path. */
-  crowd(count: number, rand: () => number, colours: string[], homes: { at: THREE.Vector3; phase: number }[] = []) {
+  crowd(count: number, rand: () => number, colours: string[]) {
     const g = new THREE.PlaneGeometry(1.5, 1.5, 1, 1).rotateZ(Math.PI / 4), mesh = new THREE.InstancedMesh(g, new THREE.ShaderMaterial({
       side: THREE.DoubleSide,
       uniforms: { ...this.shared },
       vertexShader: `attribute float phase; varying vec3 c; varying vec2 q; varying float dist; uniform float time;
         void main(){ c = instanceColor; q = position.xy; float t = time * (0.25 + phase * 0.05) + phase * 40.0;
           float a = sin(t * 1.7) * 1.4 + t * 0.6, s = sin(a), k = cos(a); vec3 p = vec3(mat2(k, s, -s, k) * position.xy, 0.0);
-          vec4 mv = modelViewMatrix * instanceMatrix * vec4(p, 1.0); mv.xy += vec2(sin(t) * 5.0, cos(t * 1.3) * 3.0); dist = -mv.z; gl_Position = projectionMatrix * mv; }`,
+          vec4 mv = modelViewMatrix * instanceMatrix * vec4(p, 1.0); mv.xy += vec2(sin(t) * 9.0, cos(t * 1.3) * 6.0); dist = -mv.z; gl_Position = projectionMatrix * mv; }`,
       fragmentShader: `uniform vec3 sky, sun, haze; uniform float fog; varying vec3 c; varying vec2 q; varying float dist;
         void main(){ vec3 k = c * (sky * 0.6 + sun * 0.5) * (q.x > 0.0 ? 1.0 : 0.72); if (abs(q.x) < 0.02) k *= 0.6;
           float f = 1.0 - exp(-fog * fog * dist * dist * 0.35); gl_FragColor = vec4(mix(k, haze, f), 1.0);
@@ -108,11 +108,10 @@ export class KiteFactory {
     }), count);
     const m = new THREE.Matrix4(), phase = new Float32Array(count), col = new THREE.Color();
     for (let i = 0; i < count; i++) {
-      const a = (rand() - 0.5) * 2.6, d = 90 + rand() * 300;
-      m.makeTranslation(Math.sin(a) * d, 12 + rand() * d * 0.45, -Math.cos(a) * d);
-      if (homes[i]) m.makeScale(0.62, 0.62, 0.62).setPosition(homes[i].at); // these belong to a neighbour we can see
+      const a = ((i + rand()) / count) * Math.PI * 2, d = 420 + rand() * 330; // evenly all round, over the far end of the town
+      m.makeTranslation(Math.sin(a) * d, 30 + rand() * d * 0.42, -Math.cos(a) * d);
       mesh.setMatrixAt(i, m); mesh.setColorAt(i, col.set(colours[Math.floor(rand() * colours.length)]));
-      phase[i] = homes[i]?.phase ?? rand();
+      phase[i] = rand();
     }
     g.setAttribute('phase', new THREE.InstancedBufferAttribute(phase, 1));
     mesh.frustumCulled = false;

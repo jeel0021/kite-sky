@@ -25,7 +25,8 @@ export class SkyDome {
   readonly sunDir: THREE.Vector3;
   readonly sun: THREE.DirectionalLight;
   private dome: THREE.Mesh<THREE.SphereGeometry, THREE.ShaderMaterial>;
-  private clouds: { sprite: THREE.Sprite; speed: number }[] = [];
+  private clouds: { sprite: THREE.Sprite; far: number; way: number; speed: number }[] = [];
+  private fill: THREE.DirectionalLight;
   private env?: THREE.WebGLRenderTarget;
 
   constructor(private scene: THREE.Scene, private renderer: THREE.WebGLRenderer, sky: Sky, style: Style, seed: number, tier: Tier, private alive: () => boolean) {
@@ -47,8 +48,9 @@ export class SkyDome {
           vec3 n = normalize(v); float h = clamp(n.y, 0.0, 1.0);
           vec3 c = mix(low, top, pow(h, 0.55));
           if (has > 0.5) {
-            float u = (atan(n.x, -n.z) / 6.2831853 + 0.5 + shift) * 2.0; // twice round, mirrored at our left and right, out of view
-            c = texture2D(map, vec2(u, min(asin(h) / 1.45, 0.995))).rgb * mix(gain, 1.0 + (gain - 1.0) * 0.4, h);
+            float u = (atan(n.x, -n.z) / 6.2831853 + 0.5 + shift) * 2.0; // twice round; where the picture's two ends meet, its middle is laid over them
+            float up = min(asin(h) / 1.45, 0.995), f = fract(u), ends = smoothstep(0.16, 0.02, min(f, 1.0 - f));
+            c = mix(texture2D(map, vec2(f, up)).rgb, texture2D(map, vec2(fract(u + 0.5), up)).rgb, ends) * mix(gain, 1.0 + (gain - 1.0) * 0.4, h);
           }
           c = mix(haze, c, smoothstep(-0.02, 0.1, n.y)); // the horizon melts into the town's haze
           float d = max(dot(n, dir), 0.0);
@@ -61,14 +63,13 @@ export class SkyDome {
     scene.add(this.dome);
     loadTexture(`sky-${sky}`, (t) => {
       if (!alive()) return t.dispose();
-      t.wrapS = THREE.MirroredRepeatWrapping;
+      t.generateMipmaps = false; t.minFilter = THREE.LinearFilter; // smaller copies would draw a thin line where the turn starts again
       this.dome.material.uniforms.map.value = t; this.dome.material.uniforms.has.value = 1;
     });
 
     this.sun = new THREE.DirectionalLight(m.sun, m.light);
-    const fill = new THREE.DirectionalLight('#ffe9d2', m.fill);
-    fill.position.set(0.2, 0.6, 1);
-    scene.add(this.sun, this.sun.target, fill);
+    this.fill = new THREE.DirectionalLight('#ffe9d2', m.fill); this.face(0);
+    scene.add(this.sun, this.sun.target, this.fill);
     scene.environmentIntensity = m.ambient;
 
     // Two rings of real skyline behind the built town, each paler than the one before.
@@ -105,17 +106,17 @@ export class SkyDome {
       stars.renderOrder = -9;
       scene.add(stars);
     }
-    const cloudy = sky === 'golden' || sky === 'dusk', shapes = [1, 3]; // these two skies bring their own clouds
+    const cloudy = sky === 'golden' || sky === 'dusk', shapes = [1, 3], each = 5; // these two skies bring their own clouds
     if (!cloudy) for (const s of shapes) loadTexture(`clouds-${s}`, (t) => {
       if (!alive()) return t.dispose();
-      for (let i = 0; i < 3; i++) {
-        const near = i < 1, sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, transparent: true, depthWrite: false, fog: false, toneMapped: false, color: new THREE.Color(m.haze).lerp(new THREE.Color(m.tint), night ? 0.1 : 0.75), opacity: night ? 0.22 : near ? 0.5 : 0.36 }));
+      for (let i = 0; i < each; i++) {
+        const near = i < 2, sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, transparent: true, depthWrite: false, fog: false, toneMapped: false, color: new THREE.Color(m.haze).lerp(new THREE.Color(m.tint), night ? 0.1 : 0.75), opacity: night ? 0.22 : near ? 0.5 : 0.36 }));
         const w = (near ? 260 : 170) * (0.8 + rand() * 0.7);
-        sprite.position.set((rand() - 0.5) * 1100, near ? 230 + rand() * 170 : 130 + rand() * 90, near ? -520 : -720);
+        sprite.position.y = near ? 230 + rand() * 170 : 130 + rand() * 90;
         sprite.scale.set(w, w * 0.5, 1);
         sprite.renderOrder = near ? -6 : -7;
         scene.add(sprite);
-        this.clouds.push({ sprite, speed: near ? 5 : 2.4 });
+        this.clouds.push({ sprite, far: near ? 540 : 740, way: ((i + (s === 1 ? 0 : 0.5) + rand() * 0.4) / each) * Math.PI * 2, speed: near ? 0.009 : 0.0035 });
       }
     });
   }
@@ -136,11 +137,14 @@ export class SkyDome {
     pmrem.dispose(); ground.geometry.dispose(); ground.material.dispose();
   }
 
+  /** The soft light always comes from behind whoever looks. */
+  face(yaw: number) { this.fill.position.set(0.2 * Math.cos(yaw) - Math.sin(yaw), 0.6, 0.2 * Math.sin(yaw) + Math.cos(yaw)); }
+
   update(dt: number, wind: number) {
     this.dome.material.uniforms.shift.value += dt * 0.00018;
     for (const c of this.clouds) {
-      c.sprite.position.x += c.speed * dt * (wind >= 0 ? 1 : -1);
-      if (Math.abs(c.sprite.position.x) > 760) c.sprite.position.x *= -0.99;
+      c.way += c.speed * dt * (wind >= 0 ? 1 : -1);
+      c.sprite.position.x = Math.sin(c.way) * c.far; c.sprite.position.z = -Math.cos(c.way) * c.far;
     }
   }
 

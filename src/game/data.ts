@@ -56,7 +56,7 @@ const places: [string, string, Style, Sky, string[]][] = [
 export const TERRACES: Terrace[] = places.map(([name, city, style, sky, walls], i) => ({
   id: i, name, city, style, sky, walls,
   wind: Math.round((0.82 + i * 0.028) * 100) / 100,
-  bots: Math.min(5, 2 + Math.floor(i / 5)),
+  bots: Math.min(9, 5 + Math.floor(i / 4)), // every kite with a line can be fought
   skill: Math.min(1, 0.12 + i * 0.049),
   goal: 2 + Math.floor(i / 3),
   loots: 1 + Math.floor(i / 7),

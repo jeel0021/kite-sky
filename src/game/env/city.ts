@@ -25,7 +25,9 @@ const LOOKS: Record<Style, Look> = {
 
 export function buildCity(t: Terrace, tier: Tier) {
   const rand = mulberry(t.id * 977 + 5), look = LOOKS[t.style];
-  const batch = new Batch(), near = new Batch(); // the near town casts shadows
+  // The town is grown in front of us and used twice: once more behind us, turned round. Our own row stands between the two.
+  const batch = new Batch(), ours = new Batch(), street = new Batch(); // `ours` and `street` cast shadows
+  let near = ours;
   const props = new Map<PropName, Place[]>(), people: Spot[] = [], wires: [THREE.Vector3, THREE.Vector3][] = [], lamps: THREE.Vector3[] = [];
   const night = t.sky === 'night', dim = night || t.sky === 'dusk';
   const prop = (name: PropName, p: Place) => { const l = props.get(name); if (l) l.push(p); else props.set(name, [p]); };
@@ -235,6 +237,7 @@ export function buildCity(t: Terrace, tier: Tier) {
   // A flyer's roof stands under the flyer, not on the grid.
   const spotAt = (x: number, z: number) => SPOTS.find((s) => Math.abs(s.x - x) < 4.5 && Math.abs(s.z - z) < 1);
   for (let row = 0; row < 3; row++) for (let i = -5; i <= 5; i++) {
+    near = row ? street : ours;
     const z = -15 * row, spot = spotAt(i * 10.5, z), x = spot?.x ?? i * 10.5;
     if (i === 0 && row === 0) continue; // ours, below
     const mine = !!spot, w = mine ? 9.4 : range(8.4, 10), d = mine ? 10.8 : range(9.5, 12);
@@ -254,6 +257,7 @@ export function buildCity(t: Terrace, tier: Tier) {
   }
 
   // ---- The rest of the town ----
+  near = street;
   const reach = tier === 'low' ? -150 : tier === 'medium' ? -215 : -260;
   let landmark = 0;
   for (let row = 0, z = -39; z > reach; row++) {
@@ -285,7 +289,7 @@ export function buildCity(t: Terrace, tier: Tier) {
     }
     z -= d + gap;
   }
-  batch.box('soil', '#a08a72', 1400, 1, 1000, 0, GROUND - 0.5, -350);
+  batch.box('soil', '#a08a72', 1400, 1, 1000, 0, GROUND - 0.5, 0.5 - 500);
   for (let i = 0; i < (tier === 'low' ? 20 : 48); i++) prop(pick<PropName>(t.style === 'himal' ? ['neem_tree', 'banyan_tree'] : ['neem_tree', 'palm_tree', 'gulmohar_tree', 'banyan_tree']), { x: (rand() < 0.5 ? -1 : 1) * range(26, 170), y: GROUND + range(0, 4), z: range(-50, reach), turn: rand() * 7, size: range(0.9, 1.6) });
 
   // Poles and power lines, and strings of paper flags.
@@ -307,6 +311,7 @@ export function buildCity(t: Terrace, tier: Tier) {
   }
 
   // ---- Our own terrace: everything here is seen from a few steps away ----
+  near = ours;
   const floor: MaterialName = t.style === 'rajasthan' ? 'sandstone' : t.id % 3 === 0 ? 'tiles' : t.id % 3 === 1 ? 'mosaic' : 'tiles';
   const skin = look.skins[0][0], wall = mix(t.walls[0], '#e9dfcb', 0.25), cap = look.cap[0], X = 4.7, F = -4.6, B = 5.6;
   near.box(skin, wall, X * 2, 16, B - F, 0, -8.08, (B + F) / 2);
@@ -320,8 +325,8 @@ export function buildCity(t: Terrace, tier: Tier) {
     piece('concrete', cap, long + 0.1, 0.09, 0.44, 0, 0.9);
     near.shade(along ? long : 1, along ? 1 : long, mx, 0.075, mz);
   };
-  rail(-X, F, X, F); rail(-X, F, -X, B); rail(X, F, X, B);
-  for (const [px, pz] of [[-X, F], [X, F], [0, F]]) {
+  rail(-X, F, X, F); rail(-X, F, -X, B); rail(X, F, X, B); rail(-X, B, X, B);
+  for (const [px, pz] of [[-X, F], [X, F], [0, F], [-X, B], [X, B], [0, B]]) {
     near.box(skin, wall, 0.5, 1.15, 0.5, px, 0.6, pz);
     near.box('concrete', cap, 0.62, 0.1, 0.62, px, 1.2, pz);
     near.shape('sandstone', cap, new THREE.LatheGeometry([[0.01, 0], [0.16, 0.02], [0.1, 0.08], [0.19, 0.2], [0.13, 0.33], [0.02, 0.42]].map(([a, b]) => new THREE.Vector2(a, b)), 14), px, 1.25, pz);
@@ -336,6 +341,7 @@ export function buildCity(t: Terrace, tier: Tier) {
     near.shade(0.9, 0.8, x, 0.075, z);
   };
   speaker(-4.1, -0.9, 1.1);
+  tank(ours, 3.5, 0.06, 4.4);
   near.box('wood', '#8f6b47', 1.5, 0.05, 0.6, 3.1, 0.62, -3.75); // low table with snacks
   for (const dx of [-0.65, 0.65]) for (const dz of [-0.22, 0.22]) near.box('wood', '#7a5a3c', 0.05, 0.56, 0.05, 3.1 + dx, 0.34, -3.75 + dz);
   near.shade(1.6, 0.8, 3.1, 0.075, -3.75);
@@ -352,6 +358,7 @@ export function buildCity(t: Terrace, tier: Tier) {
   firki(-1.6, 0.06, -3.9, 0.4, '#e0357c'); firki(-1.05, 0.06, -4.05, -0.5, '#3f8fd0'); firki(2.75, 0.64, -3.65, 0.9, '#e8a020');
   prop('matka', { x: -2.7, y: 0.06, z: -4.05, size: 1.25 }); prop('matka', { x: -2.25, y: 0.06, z: -4.15, turn: 2, size: 1 }); prop('stool', { x: 1.5, y: 0.06, z: -3.6, turn: 0.4 });
   prop('marigold_pot', { x: 4.2, y: 0.06, z: -4.1, size: 1.15 }); prop('tulsi_pot', { x: -4.2, y: 0.06, z: -3.9, size: 1.2 }); prop('marigold_pot', { x: 4.2, y: 0.06, z: -1.6 }); prop('lota', { x: 1.2, y: 0.95, z: F, size: 1 });
+  prop('tulsi_pot', { x: 0.9, y: 0.06, z: 5, size: 1.2 }); prop('marigold_pot', { x: 1.7, y: 0.06, z: 5.05, size: 1.1 }); prop('matka', { x: -4.1, y: 0.06, z: 3.2, size: 1.2 });
   if (dim) for (let x = -4; x <= 4; x += 0.8) { prop('diya_unlit', { x, y: 0.95, z: F, turn: rand() * 7, size: 1.2 }); near.shape('glow', '#ffc25c', new THREE.SphereGeometry(0.028, 6, 5).scale(0.8, 1.6, 0.8), x, 1.03, F); lamps.push(new THREE.Vector3(x, 1.05, F)); }
   // Friends on our own roof stand at the sides, never in front of a rival.
   people.unshift({ x: -4.05, y: 0.06, z: -1.75, who: t.id % 8, tall: 1.7, phase: 0.2 }, { x: 4.0, y: 0.06, z: -1.7, who: (t.id + 3) % 8, tall: 1.66, flip: true, phase: 0.5 });
@@ -359,5 +366,12 @@ export function buildCity(t: Terrace, tier: Tier) {
 
   /** Spare kites leaning on the wall: painted by the kite factory, not part of the merged town. */
   const spare = [{ x: -0.7, y: 0.62, z: F + 0.3, lean: -0.35, turn: 0.1 }, { x: 0.55, y: 0.58, z: F + 0.34, lean: -0.42, turn: -0.2 }, { x: 2, y: 0.6, z: F + 0.28, lean: -0.3, turn: 0.25 }];
-  return { far: batch, near, props, people, wires, lamps, spare };
+  // Everything loose in the street is there a second time too, behind us.
+  const behind = <P extends { x: number; z: number }>(list: P[], turn: (p: P) => P) => list.push(...list.filter((p) => p.z < -7).map(turn));
+  const round = (p: THREE.Vector3) => new THREE.Vector3(-p.x, p.y, 1 - p.z);
+  for (const list of props.values()) behind(list, (p) => ({ ...p, x: -p.x, z: 1 - p.z, turn: (p.turn ?? 0) + Math.PI }));
+  behind(people, (p) => ({ ...p, x: -p.x, z: 1 - p.z, who: (p.who + 3) % 8 }));
+  behind(lamps, round);
+  wires.push(...wires.filter(([p]) => p.z < -7).map(([p, q]) => [round(p), round(q)] as [THREE.Vector3, THREE.Vector3]));
+  return { far: batch, ours, street, props, people, wires, lamps, spare };
 }

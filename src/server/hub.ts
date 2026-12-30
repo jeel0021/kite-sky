@@ -5,7 +5,7 @@ import type { WebSocket } from 'ws';
 import { TERRACES, cleanDesign, cleanText, kiteById, manjhaById } from '../game/data';
 import { addBot, addFlyer, applyInput, createWorld, drainEvents, loadWorld, saveWorld, step, view, type Input, type Profile, type World } from '../game/sim';
 import { TAUNTS, TAUNT_PAUSE } from '../game/memes';
-import { boardKey, type Store } from './store';
+import { type Store } from './store';
 
 export const MAX_PLAYERS = 10;
 const TICK = 30, STALE = 8000;
@@ -17,6 +17,14 @@ type Room = {
   key: string; terrace: number; clients: Map<WebSocket, Client>; world?: World; remote: boolean;
   timers: NodeJS.Timeout[]; off: (() => void)[]; closed: boolean; busy: boolean; frame: number;
 };
+
+/** Puts points on the boards. Gives the new place when that is a better one in today's top three; alone on the board there is no top three. */
+export async function climb(store: Store, pid: string, name: string, terrace: number, points: number) {
+  const before = await store.place(pid, 'today', null);
+  await store.addScore(pid, name, terrace, points);
+  const { rank, of } = await store.place(pid, 'today', null);
+  return rank < before.rank && rank <= 3 && of > 1 ? rank : 0;
+}
 
 export function createHub(store: Store, instance: string) {
   const rooms = new Map<string, Promise<Room>>();
@@ -35,15 +43,9 @@ export function createHub(store: Store, instance: string) {
     void store.publish(`out:${room.key}`, `${instance}|${message}`).catch(console.error);
   };
 
-  /** A player who climbs into today's top three hears the band, once a day. With nobody else on the board there is no top three. */
-  const podium = new Map<string, string>();
-  async function honour(room: Room, id: string, pid: string) {
-    const today = boardKey('today', null);
-    if (podium.get(pid) === today) return;
-    const { rank, of } = await store.place(pid, 'today', null);
-    if (rank > 3 || of < 2) return;
-    podium.set(pid, today);
-    announce(room, { type: 'rank', id, rank });
+  async function reward(room: Room, id: string, pid: string, name: string, points: number) {
+    const rank = await climb(store, pid, name, room.terrace, points);
+    if (rank) announce(room, { type: 'rank', id, rank });
   }
 
   /** The soundboard: only a number travels, and each player has to wait between two. */
@@ -71,13 +73,11 @@ export function createHub(store: Store, instance: string) {
     room.remote = [...live.values()].some((m) => m.inst !== instance);
     for (const f of [...world.flyers.values()]) if (!f.bot && !live.has(f.id)) world.flyers.delete(f.id);
     const newcomers = [...live].filter(([id]) => !world.flyers.has(id));
-    if (newcomers.length) for (const f of [...world.flyers.values()]) if (f.bot) world.flyers.delete(f.id);
+    // Neighbours fill the sky up to six kites, so nobody waits alone. The others keep their kites and points when somebody joins.
+    const want = Math.max(0, 6 - live.size), bots = [...world.flyers.values()].filter((f) => f.bot).sort((a, b) => b.score - a.score);
+    for (const f of bots.splice(want)) world.flyers.delete(f.id);
     for (const [id, m] of newcomers) addFlyer(world, id, m.profile);
-    // Two or three neighbours when few people are online, so nobody waits alone.
-    const want = live.size >= 4 ? 0 : live.size <= 1 ? 3 : 2;
-    const bots = [...world.flyers.values()].filter((f) => f.bot);
     for (let i = bots.length; i < want; i++) addBot(world, Math.max(0.3, world.terrace.skill * 0.8));
-    for (let i = bots.length; i > want; i--) world.flyers.delete(bots[i - 1].id);
   }
 
   function tick(room: Room) {
@@ -91,7 +91,7 @@ export function createHub(store: Store, instance: string) {
         void store.members(room.key).then((all) => {
           const raw = all[e.by];
           const points = e.type === 'cut' ? 100 : 40;
-          if (raw) { const { pid } = JSON.parse(raw) as Member; return Promise.all([store.addScore(pid, f.name, room.terrace, points).then(() => honour(room, e.by, pid)), store.pay(pid, points / 5)]); }
+          if (raw) { const { pid } = JSON.parse(raw) as Member; return Promise.all([reward(room, e.by, pid, f.name, points), store.pay(pid, points / 5)]); }
         }).catch(console.error);
       }
     }

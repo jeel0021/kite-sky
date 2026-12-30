@@ -1,9 +1,10 @@
 import type { Metadata, Viewport } from 'next';
-import { Mukta, Rozha_One } from 'next/font/google';
+import { Geist, Mukta, Rozha_One } from 'next/font/google';
 import { ABOUT, NAME, SITE, TITLE } from './site';
 import './globals.css';
 
-const body = Mukta({ weight: ['400', '600', '800'], subsets: ['latin', 'devanagari'], variable: '--body', display: 'swap' });
+const body = Mukta({ weight: ['400', '500', '600'], subsets: ['latin', 'devanagari'], variable: '--body', display: 'swap' });
+const ui = Geist({ subsets: ['latin'], variable: '--ui', display: 'swap' });
 const title = Rozha_One({ weight: '400', subsets: ['latin', 'devanagari'], variable: '--title', display: 'swap' });
 
 export const metadata: Metadata = {
@@ -13,8 +14,8 @@ export const metadata: Metadata = {
   robots: { index: true, follow: true, googleBot: { index: true, follow: true, 'max-image-preview': 'large', 'max-snippet': -1, 'max-video-preview': -1 } },
   verification: { google: process.env.GOOGLE_SITE_VERIFICATION, other: process.env.BING_SITE_VERIFICATION ? { 'msvalidate.01': process.env.BING_SITE_VERIFICATION } : undefined },
 };
-export const viewport: Viewport = { width: 'device-width', initialScale: 1, maximumScale: 1, viewportFit: 'cover', themeColor: '#101a2e' };
+export const viewport: Viewport = { width: 'device-width', initialScale: 1, maximumScale: 1, viewportFit: 'cover', themeColor: '#09090b' };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
-  return <html lang="en" className={`${body.variable} ${title.variable}`}><body>{children}</body></html>;
+  return <html lang="en" className={`${ui.variable} ${body.variable} ${title.variable}`}><body>{children}</body></html>;
 }

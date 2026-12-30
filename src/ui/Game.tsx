@@ -12,7 +12,7 @@ import { goFull, useBars } from './screen';
 import { encodeChallenge, type Mode, type T } from './App';
 
 export type Result = { score: number; cuts: number; loots: number; won: boolean; stars: number };
-type Hud = { me?: KiteView; foe?: KiteView; top: KiteView[]; people: KiteView[]; status: Session['status']; left: number; ready: boolean; wind: Wind };
+type Hud = { me?: KiteView; foe?: KiteView; /** the best on this terrace, and always us */ top: (KiteView & { place: number })[]; /** what flies where round us: across and ahead, 1 is far */ dots: { x: number; y: number; c: string; kind: 'kite' | 'foe' | 'loose' }[]; people: KiteView[]; status: Session['status']; left: number; ready: boolean; wind: Wind };
 const LIVES = 4, CHALLENGE_TIME = 90;
 const LESSONS: Key[] = ['tutTap', 'tutDheel', 'tutSteer', 'tutCross', 'tutLoot'];
 
@@ -23,8 +23,8 @@ export default function Game({ mode, save, t, onFinish, onExit, onAgain, onNext 
   const input = useRef({ tugs: 0, pull: false, dheel: false, reel: 0 });
   const hold = useRef<ReturnType<typeof setTimeout>>(undefined);
   const kick = useRef<() => void>(() => {});
-  const [hud, setHud] = useState<Hud>({ top: [], people: [], status: 'connecting', left: CHALLENGE_TIME, ready: false, wind: { x: 0, s: 1 } });
-  const [toast, setToast] = useState<{ text: string; big: boolean; rare?: boolean; id: number } | null>(null);
+  const [hud, setHud] = useState<Hud>({ top: [], dots: [], people: [], status: 'connecting', left: CHALLENGE_TIME, ready: false, wind: { x: 0, s: 1 } });
+  const [toast, setToast] = useState<{ text: string; big: boolean; rare?: boolean; rank?: number; id: number } | null>(null);
   const [said, setSaid] = useState<{ text: string; id: number } | null>(null); // what a neighbour just shouted
   const [board, setBoard] = useState(false), [resting, setResting] = useState(false);
   const muted = useRef(new Set<string>()), taunt = useRef<(n: number) => void>(() => {});
@@ -119,7 +119,7 @@ export default function Game({ mode, save, t, onFinish, onExit, onAgain, onNext 
         if (e.type === 'rank') {
           if (e.id !== session.id) continue;
           const cue = say('top3');
-          setToast({ id: now, big: true, rare: true, text: `#${e.rank}` }); if (cue) setSaid({ id: now, text: cue.caption }); else play.cheer();
+          setToast({ id: now, big: false, rank: e.rank, text: '' }); if (cue) setSaid({ id: now, text: cue.caption }); else play.cheer();
           continue;
         }
         const mine = e.by === session.id;
@@ -187,6 +187,7 @@ export default function Game({ mode, save, t, onFinish, onExit, onAgain, onNext 
         if (step >= LESSONS.length) end(me, true);
       }
       // Online play has no end, so what was earned is reported as it comes.
+      if (me && me.score < paid.score) paid = { score: me.score, cuts: me.cuts, loots: me.loots }; // the terrace began again
       if (mode.kind === 'online' && me && me.score > paid.score) { props.current.onFinish({ score: me.score - paid.score, cuts: me.cuts - paid.cuts, loots: me.loots - paid.loots, won: false, stars: 0 }); paid = { score: me.score, cuts: me.cuts, loots: me.loots }; }
       const left = Math.max(0, CHALLENGE_TIME - v.t);
       if (!done && me && mode.kind === 'festival') { const won = me.cuts >= terrace.goal && me.loots >= terrace.loots; if (won || me.lost >= LIVES + me.loots) end(me, won); }
@@ -194,7 +195,11 @@ export default function Game({ mode, save, t, onFinish, onExit, onAgain, onNext 
       hudIn -= real;
       if (hudIn <= 0 || events.length) {
         hudIn = 0.1;
-        setHud({ me, foe: me?.contact ? v.flyers.find((f) => f.id === me.foe) : undefined, top: [...v.flyers].sort((a, b) => b.score - a.score).slice(0, 5), people: v.flyers.filter((f) => !f.bot && f.id !== session.id), status: session.status, left, ready: true, wind: v.wind });
+        const order = [...v.flyers].sort((a, b) => b.score - a.score || b.cuts - a.cuts || a.lost - b.lost).map((f, i) => ({ ...f, place: i + 1 })), top = order.slice(0, 5), own = order.find((f) => f.id === session.id);
+        if (own && own.place > 5) top[4] = own;
+        const dot = (p: { x: number; z: number }) => { const x = p.x - (me?.hx ?? 0), z = p.z - (me?.hz ?? 0), a = Math.atan2(x, -z) - scene.yaw, d = Math.min(1, Math.hypot(x, z) / 100); return { x: Math.sin(a) * d, y: -Math.cos(a) * d }; };
+        const dots: Hud['dots'] = [...v.flyers.filter((f) => f.id !== session.id && !f.down).map((f) => ({ ...dot(f), c: f.design.a, kind: me?.contact && f.id === me.foe ? 'foe' as const : 'kite' as const })), ...v.loose.map((l) => ({ ...dot(l), c: '#fbbf24', kind: 'loose' as const }))];
+        setHud({ me, foe: me?.contact ? v.flyers.find((f) => f.id === me.foe) : undefined, top, dots, people: v.flyers.filter((f) => !f.bot && f.id !== session.id), status: session.status, left, ready: true, wind: v.wind });
       }
     };
     // Nothing moves until everything is ready: the first picture the player sees is already smooth.
@@ -265,7 +270,7 @@ export default function Game({ mode, save, t, onFinish, onExit, onAgain, onNext 
   const kitesLeft = Math.max(0, LIVES + (me?.loots ?? 0) - (me?.lost ?? 0));
   const foe = hud.foe, pench = !!me?.contact && !!foe;
   const word: Key | '' = !pench ? '' : me.len < MIN_LEN + 2 && !me.dheel ? 'shortLine' : me.len > MAX_LEN - 3 && me.dheel ? 'lineOut' : me.slide < 2 ? 'penchStill' : me.health >= foe.health ? 'penchWin' : 'penchLose';
-  const tip = result || pench ? '' : // the pench panel says what to do, and the sky stays clear for the crossing
+  const tip = result || pench || toast?.big ? '' : // the pench panel says what to do, and the sky stays clear for the crossing
     school && lesson < LESSONS.length ? t(LESSONS[lesson]) : me?.contact ? '' : me && !me.down && me.len < MIN_LEN + 3 ? t('shortLine') : !me || me.down || me.el > 0.62 ? '' : hud.wind.s < 0.5 ? t('calmWind') : hud.wind.s > 1.35 ? t('wildWind') : '';
 
   return (
@@ -278,21 +283,24 @@ export default function Game({ mode, save, t, onFinish, onExit, onAgain, onNext 
         onWheel={(e) => { input.current.reel = Math.sign(e.deltaY); }} />
 
       <div className="hud top">
-        <button className="ghost" onClick={onExit} aria-label={t('menu')}>‹</button>
-        {bars === 'tap' && <button className="ghost" onClick={() => void goFull()} aria-label={t('full')}><svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" /></svg></button>}
+        <button className="icon" onClick={onExit} aria-label={t('menu')}><svg viewBox="0 0 24 24"><path d="m15 6-6 6 6 6" /></svg></button>
+        {bars === 'tap' && <button className="icon" onClick={() => void goFull()} aria-label={t('full')}><svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" /></svg></button>}
         <div className="plate">
-          <b>{terrace.name}</b><small>{terrace.city}</small>
-          {mode.kind === 'festival' && <span className="aim"><em>✂ {me?.cuts ?? 0}/{terrace.goal}</em><em>◈ {me?.loots ?? 0}/{terrace.loots}</em></span>}
-          {mode.kind !== 'festival' && !school && <span className="aim"><em>✂ {me?.cuts ?? 0}</em><em>◈ {me?.loots ?? 0}</em></span>}
+          <b>{terrace.name}{!school && <small>{terrace.city}</small>}</b>
+          {!school && <span className="aim"><em>✂&#xFE0E; {me?.cuts ?? 0}{mode.kind === 'festival' && `/${terrace.goal}`}</em><em>◈ {me?.loots ?? 0}{mode.kind === 'festival' && `/${terrace.loots}`}</em></span>}
           {mode.kind === 'festival' && <span className="kitesleft" aria-label={`${t('lives')}: ${kitesLeft}`}>{Array.from({ length: Math.min(8, kitesLeft) }, (_, i) => <i key={i} />)}</span>}
+          {!school && mode.kind !== 'free' && <strong className="score">{me?.score ?? 0}</strong>}
         </div>
-        {!school && mode.kind !== 'free' && <div className="score">{me?.score ?? 0}</div>}
-        {mode.kind === 'challenge' && <div className="score time">{Math.ceil(hud.left)}s{mode.rival && <small>{mode.rival.n} {mode.rival.p}</small>}</div>}
+        {mode.kind === 'challenge' && <div className="time">{Math.ceil(hud.left)}s{mode.rival && <small>{mode.rival.n} {mode.rival.p}</small>}</div>}
+      </div>
+      <div className="hud notes" aria-live="polite">
+        {toast && !toast.big && !result && <div key={toast.id} className="note toast">{toast.rank ? <><b>#{toast.rank}</b>{t('board')} · {t('today')}</> : toast.text}</div>}
+        {said && !result && <div key={said.id} className="note said">{said.text}</div>}
       </div>
 
       {mode.kind === 'online' && !result && (
         <div className={`hud board6 ${save.swap ? 'swap' : ''}`}>
-          <button className="ghost" aria-expanded={board} aria-label={t('soundboard')} disabled={resting && !board} onClick={() => setBoard(!board)}><svg viewBox="0 0 24 24"><path d="M3 9v6h4l6 5V4L7 9Z" /><path d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" /></svg></button>
+          <button className="icon" aria-expanded={board} aria-label={t('soundboard')} disabled={resting && !board} onClick={() => setBoard(!board)}><svg viewBox="0 0 24 24"><path d="M4 9v6h3l5 4V5L7 9ZM16 9a4 4 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11" /></svg></button>
           {board && <div>
             {linesOf('taunt', save.lang).slice(0, 6).map((c, n) => <button key={c.file} disabled={resting} onClick={() => press6(n)}>{c[save.lang]}</button>)}
             {people.length > 0 && <p>{t('muteWho')}{people.map((f) => <button key={f.id} aria-pressed={muted.current.has(f.id)} className={muted.current.has(f.id) ? 'off' : ''} onClick={() => { const m = muted.current; if (!m.delete(f.id)) m.add(f.id); setHud((h) => ({ ...h })); }}>{f.name}</button>)}</p>}
@@ -301,7 +309,11 @@ export default function Game({ mode, save, t, onFinish, onExit, onAgain, onNext 
       )}
       <div className="hud side">
         <div className="wind"><svg viewBox="-12 -12 24 24" style={{ rotate: `${Math.atan2(hud.wind.s, hud.wind.x * 1.4) * -57.3 + 90}deg` }}><path d="M0-9 6 7 0 3.5-6 7Z" /></svg><span><small>{t('wind')}</small>{(hud.wind.s * 5.2).toFixed(1)} m/s</span></div>
-        {mode.kind === 'online' && <ol>{hud.top.map((f) => <li key={f.id} className={f.id === me?.id ? 'me' : ''}><i style={{ background: f.design.a }} />{f.name}<b>{f.score}</b></li>)}</ol>}
+        {mode.kind === 'online' && <ol>{hud.top.map((f) => <li key={f.id} className={f.id === me?.id ? 'me' : ''}><small>{f.place}</small><i style={{ background: f.design.a }} /><span>{f.name}</span><b>{f.score}</b></li>)}</ol>}
+        {hud.dots.length > 0 && !result && <div className="radar" aria-hidden><svg viewBox="-36 -36 72 72">
+          <path d="M0 0-23-26A35 35 0 0 1 23-26Z" fill="#ffffff1c" /><path d="M0-3 2.6 3H-2.6Z" fill="#fafafa" />
+          {hud.dots.map((d, i) => <circle key={i} cx={d.x * 30} cy={d.y * 30} r={d.kind === 'foe' ? 4 : 2.8} fill={d.kind === 'loose' ? 'none' : d.c} stroke={d.kind === 'kite' ? '#fffc' : d.kind === 'foe' ? '#f87171' : d.c} strokeWidth={d.kind === 'kite' ? 0.7 : 1.6} />)}
+        </svg></div>}
       </div>
 
       {me && !result && (
@@ -311,17 +323,14 @@ export default function Game({ mode, save, t, onFinish, onExit, onAgain, onNext 
         </div>
       )}
 
-{pench && !result && (
+      {pench && !result && (
         <div className={`hud pench ${word}`}>
-          <strong>PENCH</strong>
-          <div><span>{t('you')}<i><em style={{ width: `${me.health}%` }} /></i></span><b>×</b><span>{foe.name}<i><em style={{ width: `${foe.health}%` }} /></i></span></div>
+          <div><span>{t('you')}<i><em style={{ width: `${me.health}%` }} /></i></span><b>PENCH</b><span>{foe.name}<i><em style={{ width: `${foe.health}%` }} /></i></span></div>
           {word && <p>{t(word)}</p>}
         </div>
       )}
       {tip && <div key={tip} className={`hud tip ${school ? 'lesson' : ''}`}>{tip}{school && <span>{LESSONS.map((l, i) => <i key={l} className={i <= lesson ? 'on' : ''} />)}</span>}</div>}
-      {toast && !result && <div key={toast.id} className={`hud toast ${toast.big ? 'big' : ''} ${toast.text.length > 13 ? 'long' : ''} ${toast.rare ? 'rare' : ''}`}>{toast.text}</div>}
-
-      {said && <div key={said.id} className={`hud said ${result ? 'over' : ''}`}>{said.text}</div>}
+      {toast?.big && !result && !pench && <div key={toast.id} className={`hud moment ${toast.rare ? 'rare' : ''}`}>{toast.text}</div>}
 
       {!result && (
         <div className={`hud pad ${save.swap ? 'swap' : ''}`}>
@@ -342,7 +351,7 @@ export default function Game({ mode, save, t, onFinish, onExit, onAgain, onNext 
           <div className="card result">
             <h2>{school ? t('tutDone') : mode.kind === 'festival' ? t(result.won ? 'won' : 'lost') : `${t('score')} ${result.score}`}</h2>
             {mode.kind === 'festival' && result.won && <p className="stars" aria-label={`${result.stars}/3`}>{[1, 2, 3].map((n) => <i key={n} className={n <= result.stars ? 'on' : ''}>★</i>)}</p>}
-            {!school && <p>✂ {result.cuts} &nbsp; ◈ {result.loots} &nbsp; +{Math.round((result.cuts * 100 + result.loots * 40) / 5)} {t('coins')}</p>}
+            {!school && <p>✂&#xFE0E; {result.cuts} &nbsp; ◈ {result.loots} &nbsp; +{Math.round((result.cuts * 100 + result.loots * 40) / 5)} {t('coins')}</p>}
             {mode.kind === 'challenge' && (
               <div className="row">
                 <a className="button primary" target="_blank" rel="noreferrer" href={`https://wa.me/?text=${encodeURIComponent(`${t('challengeFrom', { a: save.name.trim() || 'Patangbaaz', n: result.score })} ${share()}`)}`}>{t('share')}</a>

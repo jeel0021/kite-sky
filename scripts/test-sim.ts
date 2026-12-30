@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { TERRACES, KITES, cleanDesign, cleanText } from '../src/game/data';
-import { addBot, addFlyer, applyInput, applyTo, createWorld, cross, drainEvents, fly, kitePos, loadWorld, saveWorld, step, view, windAt } from '../src/game/sim';
+import { addBot, addFlyer, aimAt, applyInput, applyTo, createWorld, sight, drainEvents, fly, kitePos, loadWorld, round, saveWorld, step, view, windAt } from '../src/game/sim';
 
 // Bots alone must be able to fight: kites get cut, respawn, and nothing turns into NaN.
 let cuts = 0, loots = 0;
@@ -37,9 +37,15 @@ for (let i = 0; i < 60; i++) { applyInput(w, 'me', { tugs: 0, pull: false, dheel
 assert.ok(me.len > before + 10, 'dheel lets line out');
 
 assert.deepEqual(windAt(5, 10, 1), windAt(5, 10, 1));
-const pt = (x: number, y: number) => ({ x, y });
-assert.ok(cross(pt(0, 0), pt(1, 1), pt(1, 0), pt(0, 1))![2] > 0.99, 'a right angle bites fully');
-assert.equal(cross(pt(0, 0), pt(1, 0), pt(0, 1), pt(1, 1)), null);
+// Lines cross in every direction round the eye: ahead, at the sides and behind; never through the back of the head.
+for (const turn of [-2.3, -1.2, 0, 1.2, 2.3, 3.1]) {
+  const at = (side: number, up: number) => ({ x: 30 * Math.sin(turn) + side * Math.cos(turn), y: up, z: -30 * Math.cos(turn) + side * Math.sin(turn) });
+  const hit = sight(at(-9, 1), at(9, 19), at(9, 1), at(-9, 19));
+  assert.ok(hit && Math.abs(hit[0] - 0.5) < 0.01 && hit[2] > 0.8, `lines cross at ${turn}`);
+  assert.equal(sight(at(-9, 1), at(9, 1), at(-9, 19), at(9, 19)), null, 'side by side is no pench');
+  const back = (p: { x: number; y: number; z: number }) => ({ x: -p.x, y: -p.y, z: -p.z });
+  assert.equal(sight(at(-9, 1), at(9, 19), back(at(9, 1)), back(at(-9, 19))), null, 'nothing crosses with what is behind the eye');
+}
 
 // A pench is decided by how you fly: same kites, same manjha, different hands.
 function duel(a: (t: number) => Input, b: (t: number) => Input) {
@@ -100,4 +106,33 @@ for (const terrace of TERRACES) for (const kite of KITES) {
 assert.equal(cleanText('<b>fuck</b>'), '');
 assert.equal(cleanDesign({ a: 'url(x)' }, KITES[0].design).a, KITES[0].design.a);
 assert.equal(cleanDesign({ photo: 'data:x' }, KITES[0].design).photo, undefined);
+
+
+// The whole sky is in play: rivals are spread round it, every one of them can be fought, and they come and fight.
+{
+  const sky = createWorld(TERRACES[4], 3), p = addFlyer(sky, 'me', { name: 'Me', kiteId: 'gulab', manjhaId: 'saada' });
+  for (let i = 0; i < 9; i++) addBot(sky);
+  const sectors = new Set<number>(), met = new Set<string>(), bots = [...sky.flyers.values()].filter((f) => f.bot);
+  let penches = 0, was = false;
+  for (let i = 0; i < 30 * 240; i++) {
+    p.down = 0; p.health = 100; p.az = i / 400; p.el = 0.7; p.len = 60; // we turn round and round and do nothing else
+    step(sky, 1 / 30); drainEvents(sky);
+    for (const f of bots) { sectors.add(Math.floor((round(0, f.az) + Math.PI) / (Math.PI / 4))); }
+    if (p.contact && !was) penches++;
+    if (p.contact) met.add(p.foe);
+    was = p.contact;
+  }
+  for (const f of bots) for (const len of [45, 70]) { const [az, el] = aimAt(Object.assign(p, { len }), f); assert.ok(Math.abs(az - p.az) < 3.15 && el > 0 && el < 1.4, `${f.name} is in reach (${az.toFixed(2)}, ${el.toFixed(2)})`); }
+  console.log(`9 rivals in 4 min: kites seen in ${sectors.size} of 8 parts of the sky, ${penches} penches for us with ${met.size} different rivals`);
+  assert.ok(sectors.size === 8 && penches >= 6 && met.size >= 4, 'a sky full of rivals');
+}
+// Pulling sideways again and again takes a kite the whole way round us: there is no wall in the sky.
+{
+  const f = addFlyer(createWorld(TERRACES[0], 1), 'me', { name: 'Me', kiteId: 'gulab', manjhaId: 'saada' });
+  Object.assign(f, { az: 0, el: 0.7, len: 40 });
+  let s = 0;
+  for (; s < 90 && f.az < 2 * Math.PI; s += 1 / 60) { f.heading = f.el > 0.65 ? 1.75 : 1.2; applyTo(f, { ...still(), pull: true }); f.len = 40; fly(f, { x: 0, s: 1 }, 1 / 60); }
+  console.log(`once round the whole sky in ${s.toFixed(0)}s`);
+  assert.ok(f.az >= 2 * Math.PI, 'all the way round');
+}
 console.log('sim: all checks passed');

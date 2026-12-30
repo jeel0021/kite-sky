@@ -6,20 +6,18 @@ import { loadTexture, type Tier } from './env/materials';
 export const POSE = { hold: 0, pull: 1, release: 2, cheer: 3 } as const;
 export const CAST = 8;
 export type Spot = { x: number; y: number; z: number; who: number; tall?: number; flip?: boolean; phase?: number };
-type Extra = Spot & { pose: number; until: number; /** their own small kite, for the neighbours near enough to see */ kite?: { at: THREE.Vector3; phase: number } };
+type Extra = Spot & { pose: number; until: number };
 
 /** The hand that holds the line in each picture, for flying, pulling, letting out and cheering: pixels in a pose 240 wide and 480 high. */
 const HANDS = [
   [160, 128, 212, 158, 205, 72, 213, 22], [168, 126, 212, 25, 205, 77, 197, 30], [175, 117, 205, 23, 187, 45, 213, 23], [157, 125, 200, 20, 210, 57, 208, 23],
   [168, 135, 210, 23, 191, 48, 191, 20], [171, 122, 190, 30, 192, 47, 200, 23], [168, 112, 212, 26, 212, 73, 210, 23], [160, 130, 197, 23, 200, 62, 180, 20],
 ];
-const BEADS = 9; // points on a neighbour's line
 
-const MAX = 24;
+const MAX = 40;
 export class People {
   private meshes: THREE.InstancedMesh<THREE.PlaneGeometry, THREE.ShaderMaterial>[] = [];
   private extras: Extra[] = [];
-  private strings?: THREE.LineSegments;
   private cheerUntil = 0;
   private time = { value: 0 };
 
@@ -54,17 +52,9 @@ export class People {
   }
 
   /** People who are only there for the festival. */
-  crowd(spots: Spot[], rand: () => number) {
+  crowd(spots: Spot[]) {
     const keep = this.tier === 'low' ? 0.45 : this.tier === 'medium' ? 0.75 : 1;
     this.extras = spots.filter((_, i) => i % 20 < keep * 20).map((s) => ({ ...s, pose: 0, until: (s.phase ?? 0) * 4 }));
-    const near = [...this.extras].sort((a, b) => Math.hypot(a.x, a.z) - Math.hypot(b.x, b.z)).slice(0, this.tier === 'low' ? 10 : 24);
-    for (const e of near) e.kite = { at: new THREE.Vector3(e.x + (rand() - 0.5) * 44, e.y + 18 + rand() * 16, e.z - 34 - rand() * 26), phase: rand() };
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(near.length * (BEADS - 1) * 6), 3).setUsage(THREE.DynamicDrawUsage));
-    this.strings = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: '#fff6ea', transparent: true, opacity: 0.42, depthWrite: false, toneMapped: false }));
-    this.strings.frustumCulled = false; this.strings.renderOrder = 2;
-    this.scene.add(this.strings);
-    return near.map((e) => e.kite!);
   }
 
   /** People are flat cards turned to the camera: this is the card's own right-hand side, in the world. */
@@ -78,36 +68,17 @@ export class People {
   }
   private hop(p: Spot & { pose: number }) { return p.pose === POSE.cheer ? Math.abs(Math.sin(this.time.value * 7 + (p.phase ?? 0) * 9)) * 0.09 : 0; }
 
-  /** Lines of the neighbours, from the drawn hand to the drawn kite. */
-  private string(camera: THREE.Camera) {
-    if (!this.strings) return;
-    const pos = this.strings.geometry.getAttribute('position') as THREE.BufferAttribute, hand = new THREE.Vector3(), kite = new THREE.Vector3(), a = new THREE.Vector3(), right = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 0), up = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 1);
-    let n = 0;
-    for (const e of this.extras) if (e.kite) {
-      const t = this.time.value * (0.25 + e.kite.phase * 0.05) + e.kite.phase * 40; // the same path as in the kites' shader
-      kite.copy(e.kite.at).addScaledVector(right, Math.sin(t) * 5).addScaledVector(up, Math.cos(t * 1.3) * 3);
-      e.flip = this.faces(e, kite, camera.position, e.flip);
-      this.hand(e, camera.position, hand);
-      const sag = hand.distanceTo(kite) * (e.pose === POSE.pull ? 0.02 : e.pose === POSE.release ? 0.075 : 0.045);
-      for (let i = 0; i < BEADS - 1; i++) for (const s of [i / (BEADS - 1), (i + 1) / (BEADS - 1)]) { a.lerpVectors(hand, kite, s); pos.setXYZ(n++, a.x, a.y - Math.sin(Math.PI * s) * sag, a.z); }
-    }
-    pos.needsUpdate = true;
-  }
   cheer(seconds: number) { this.cheerUntil = Math.max(this.cheerUntil, this.time.value + seconds); }
 
   private m = new THREE.Matrix4();
-  update(dt: number, fliers: (Spot & { pose: number })[], camera: THREE.Camera) {
+  update(dt: number, fliers: (Spot & { pose: number })[]) {
     const now = (this.time.value += dt);
     for (const m of this.meshes) m.count = 0;
     for (const e of this.extras) if (now > e.until) {
-      if (!e.kite) { e.pose = Math.random() < 0.12 ? POSE.cheer : POSE.hold; e.until = now + 1.5 + Math.random() * 3; continue; } // too far to see a line: they watch
-      // Most of the time they fly, in short pulls and releases; now and then somebody cheers.
-      const r = Math.random();
-      e.pose = e.pose === POSE.pull ? POSE.hold : r < 0.5 ? POSE.pull : r < 0.75 ? POSE.release : r < 0.82 ? POSE.cheer : POSE.hold;
-      e.until = now + (e.pose === POSE.pull ? 0.22 + Math.random() * 0.2 : e.pose === POSE.cheer ? 1.4 : 0.5 + Math.random() * 1.6);
+      // They watch the fight; now and then somebody cheers or waves.
+      e.pose = Math.random() < 0.14 ? POSE.cheer : POSE.hold; e.until = now + 1.5 + Math.random() * 3;
     }
     if (now < this.cheerUntil) for (const e of this.extras) if ((e.phase ?? 0) < 0.55) { e.pose = POSE.cheer; e.until = this.cheerUntil; }
-    this.string(camera);
     for (const p of [...fliers, ...this.extras]) {
       const mesh = this.meshes[p.who % CAST];
       if (mesh.count >= MAX) continue;

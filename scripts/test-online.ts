@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { WebSocket, WebSocketServer } from 'ws';
-import { createHub, MAX_PLAYERS } from '../src/server/hub';
+import { climb, createHub, MAX_PLAYERS } from '../src/server/hub';
 import { redisAddress, shared } from '../src/server/store';
 
 assert.equal(redisAddress({ STORAGE_REDIS_URL: 'redis://a:1' }), 'redis://a:1', 'any prefix works');
@@ -49,7 +49,8 @@ const keepAlive = setInterval(() => sockets.forEach((s) => s.readyState === 1 &&
 
 const A = await instance('A'), B = await instance('B');
 const asha = await join(A.url, 'Asha');
-assert.equal(asha.view().flyers.filter((f: any) => f.bot).length, 3, 'one player gets 3 neighbours');
+assert.equal(asha.view().flyers.filter((f: any) => f.bot).length, 5, 'one player gets 5 neighbours');
+const neighbours = asha.view().flyers.filter((f: any) => f.bot).map((f: any) => `${f.name} ${f.hx} ${f.hz}`);
 
 const bharat = await join(B.url, 'Bharat');
 await wait(1500);
@@ -57,7 +58,9 @@ for (const p of [asha, bharat]) {
   const names = p.view().flyers.map((f: any) => f.name);
   assert.ok(names.includes('Asha') && names.includes('Bharat'), 'both instances show one sky');
 }
-assert.equal(asha.view().flyers.filter((f: any) => f.bot).length, 2);
+const stayed = asha.view().flyers.filter((f: any) => f.bot).map((f: any) => `${f.name} ${f.hx} ${f.hz}`);
+assert.equal(stayed.length, 4);
+assert.ok(stayed.every((n: string) => neighbours.includes(n)), 'the neighbours stay, with their points, when somebody joins');
 
 // Bharat is on the follower instance: their input has to reach the leader.
 const len = () => asha.view().flyers.find((f: any) => f.id === bharat.id).len;
@@ -79,6 +82,12 @@ assert.deepEqual(asha.notes.filter((x) => x.type === 'taunt').map((x) => x.n), [
 // Places on a board.
 await store.addScore('p1', 'One', 1, 300); await store.addScore('p2', 'Two', 1, 200);
 assert.deepEqual([await store.place('p1', 'today', 1), await store.place('p2', 'today', 1)].map((x) => x.rank), [1, 2]);
+
+const run = `${Date.now()}`, up = (who: string, n: number) => climb(store, `${run}${who}`, who, 3, 1e7 + n);
+await up('a', 300); await up('b', 200); // whatever else is on the board, these lead it
+assert.equal(await up('c', 0), 3, 'into the top three');
+assert.equal(await up('c', 0), 1, 'and every climb after that is told too');
+assert.equal(await up('c', 0), 0, 'staying first is no news');
 
 const rest = [];
 for (let i = 0; i < MAX_PLAYERS - 1; i++) rest.push(await join(i % 2 ? A.url : B.url, `P${i}`));
