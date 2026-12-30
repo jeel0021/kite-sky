@@ -52,7 +52,7 @@ export default function Game({ mode, save, t, onFinish, onExit, onAgain, onNext 
     let session: Session, gone = false;
     const join = (): Session =>
       mode.kind === 'online' ? onlineSession(mode.terrace, profile, save.secret)
-      : mode.kind === 'free' ? localSession(terrace, profile, { seed, bots: 0 })
+      : mode.kind === 'free' ? localSession({ ...terrace, wind: mode.wind ?? terrace.wind }, profile, { seed, bots: 0 })
       : mode.kind === 'tutorial' ? localSession(terrace, profile, { seed: 7, bots: 1, skill: 0 })
       : mode.kind === 'festival' ? localSession(terrace, profile, { seed, bots: terrace.bots })
       : localSession(terrace, profile, { seed: mode.seed, bots: 2, rival: rival && { name: rival.n, kiteId: rival.k, manjhaId: rival.m, design: rival.d } });
@@ -121,12 +121,13 @@ export default function Game({ mode, save, t, onFinish, onExit, onAgain, onNext 
         if (bot) { if (step === 3) {
           // The teacher brings a worn line right across ours and stays there.
           bot.target = 'me'; bot.think = 9; bot.health = Math.min(bot.health, 55);
-          // Fast tapping would run our kite off to the side, so the lesson keeps it in the middle of the sky.
-          const mid = Math.min(1, real * 4);
-          f.az += (Math.max(-0.05, Math.min(0.3, f.az)) - f.az) * mid; f.el += (Math.max(0.5, Math.min(0.8, f.el)) - f.el) * mid; f.len = Math.max(f.len, 42);
+          // Until the lines meet, the lesson holds our kite in the middle and sweeps the teacher's line across it.
+          f.len = Math.max(f.len, 42);
           if (!bot.contact) {
-            const [az, el] = aimAt(bot, f), k = Math.min(1, real * 2.6);
-            bot.az += (az - Math.sign(bot.x - f.x) * 0.16 - bot.az) * k; bot.el += (el + 0.05 - bot.el) * k;
+            const [az, el] = aimAt(bot, f), k = Math.min(1, real * 3), hold = Math.min(1, real * 8);
+            f.vel = Math.min(f.vel, 2); bot.vel = Math.min(bot.vel, 2);
+            f.az += (0.12 - f.az) * hold; f.el += (0.62 - f.el) * hold;
+            bot.az += (az - Math.sign(bot.x - f.x) * (0.12 + 0.07 * Math.sin(stepAge * 1.6)) - bot.az) * k; bot.el += (el + 0.03 - bot.el) * k;
           }
         } else if (step < 3) { bot.grace = 1; bot.target = ''; bot.think = 9; } }
         if (step === 0 && taps >= 4) next();
@@ -196,7 +197,7 @@ export default function Game({ mode, save, t, onFinish, onExit, onAgain, onNext 
   const foe = hud.foe, pench = !!me?.contact && !!foe;
   const word: Key | '' = !pench ? '' : me.len < MIN_LEN + 2 && !me.dheel ? 'shortLine' : me.len > MAX_LEN - 3 && me.dheel ? 'lineOut' : me.slide < 2 ? 'penchStill' : me.health >= foe.health ? 'penchWin' : 'penchLose';
   const tip = result || pench ? '' : // the pench panel says what to do, and the sky stays clear for the crossing
-    school && lesson < LESSONS.length ? t(LESSONS[lesson]) : me?.contact ? '' : me && !me.down && me.len < MIN_LEN + 3 ? t('shortLine') : '';
+    school && lesson < LESSONS.length ? t(LESSONS[lesson]) : me?.contact ? '' : me && !me.down && me.len < MIN_LEN + 3 ? t('shortLine') : !me || me.down || me.el > 0.62 ? '' : hud.wind.s < 0.5 ? t('calmWind') : hud.wind.s > 1.35 ? t('wildWind') : '';
 
   return (
     <div className="game">

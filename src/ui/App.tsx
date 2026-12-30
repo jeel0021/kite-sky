@@ -12,7 +12,7 @@ import Game, { type Result } from './Game';
 export type Mode =
   | { kind: 'online'; terrace: number }
   | { kind: 'festival'; terrace: number }
-  | { kind: 'free'; terrace: number }
+  | { kind: 'free'; terrace: number; /** 1 is about 5 m/s; left out, the terrace has its own */ wind?: number }
   | { kind: 'tutorial'; terrace: number }
   | { kind: 'challenge'; terrace: number; seed: number; rival?: Challenge };
 export type Challenge = { t: number; s: number; n: string; p: number; k: string; m: string; d: Design };
@@ -38,6 +38,7 @@ export default function App() {
   const [screen, setScreen] = useState<Screen>('home');
   const [mode, setMode] = useState<Mode | null>(null);
   const [run, setRun] = useState(0);
+  const [wind, setWind] = useState<number | undefined>();
   const [challenge, setChallenge] = useState<Challenge | null>(readChallenge);
   const t = useMemo(() => translator(save.lang), [save.lang]);
   const update = (patch: Partial<Save> | ((s: Save) => Partial<Save>)) => setSave((s) => ({ ...s, ...(typeof patch === 'function' ? patch(s) : patch) }));
@@ -129,11 +130,14 @@ export default function App() {
       {(screen === 'online' || screen === 'festival' || screen === 'free') && (
         <section className="panel">
           {head('terrace')}
+          {screen === 'free' && <div className="chips" aria-label={t('wind')}>
+            {([['windOwn', undefined], ['windCalm', 0.35], ['windLight', 0.6], ['windStrong', 1.5], ['windWild', 2.2]] as const).map(([k, v]) => <button key={k} className={wind === v ? 'primary' : ''} onClick={() => setWind(v)}>{t(k)}</button>)}
+          </div>}
           <div className="grid">
             {TERRACES.map((x) => {
               const locked = screen !== 'online' && x.id > save.unlocked;
               return (
-                <button key={x.id} className="terrace" style={{ backgroundImage: `linear-gradient(transparent 20%, #0c1322d9), url(/art/far-${x.style}.webp), url(/art/sky-${x.sky}.webp)` }} disabled={locked} onClick={() => start({ kind: screen, terrace: x.id })}>
+                <button key={x.id} className="terrace" style={{ backgroundImage: `linear-gradient(transparent 20%, #0c1322d9), url(/art/far-${x.style}.webp), url(/art/sky-${x.sky}.webp)` }} disabled={locked} onClick={() => start(screen === 'free' ? { kind: 'free', terrace: x.id, wind } : { kind: screen, terrace: x.id })}>
                   <b>{locked ? '🔒 ' : ''}{x.name}</b>
                   <span>{x.city}</span>
                   <span>{screen === 'festival' ? t('goal', { n: x.goal, m: x.loots }) : screen === 'online' ? t('players') : ''}</span>
@@ -159,7 +163,7 @@ export default function App() {
                     ? <KiteArt design={designOf(save, item.id)} />
                     : <div className="reel" style={{ background: `repeating-linear-gradient(100deg, ${(item as typeof MANJHAS[number]).color} 0 3px, #0005 3px 5px)` }} />}
                   <b>{item.name}</b>
-                  <Stats values={'speed' in item ? [['⚡', item.speed, 1.4], ['↑', item.lift, 1.25]] : [['✂', item.power, 1.8], ['🛡', item.tough, 1.55]]} />
+                  <Stats values={'speed' in item ? [['⚡', item.speed, 1.4], ['↑', item.lift, 1.25], ['⚖', item.weight, 1.25]] : [['✂', item.power, 1.8], ['🛡', item.tough, 1.55]]} />
                   <button disabled={used || (!owned && save.coins < item.price)}
                     onClick={() => void take(item, kite)}>
                     {used ? t('using') : owned ? t('use') : `${t('buy')} · ${item.price}`}

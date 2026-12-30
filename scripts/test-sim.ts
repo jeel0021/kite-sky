@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { TERRACES, KITES, cleanDesign, cleanText } from '../src/game/data';
-import { addBot, addFlyer, applyInput, createWorld, cross, drainEvents, kitePos, loadWorld, saveWorld, step, view, windAt } from '../src/game/sim';
+import { addBot, addFlyer, applyInput, applyTo, createWorld, cross, drainEvents, fly, kitePos, loadWorld, saveWorld, step, view, windAt } from '../src/game/sim';
 
 // Bots alone must be able to fight: kites get cut, respawn, and nothing turns into NaN.
 let cuts = 0, loots = 0;
@@ -65,6 +65,30 @@ console.log(`pench: taps beat a still line in ${quick.t.toFixed(1)}s, dheel beat
 assert.equal(quick.by, 'a'); assert.equal(let_.by, 'a');
 assert.ok(quick.t > 1 && quick.t < 6, 'a good pench lasts a few seconds');
 assert.equal(duel(still, taps).by, 'b', 'the seat does not matter');
+
+// Wind and weight: each case is one kite in a steady wind, `hold` is what the hand does, and the answer is how high it ends.
+function soar(kiteId: string, s: number, hold: Partial<Input> = {}, seconds = 12, g = 0) {
+  const f = addFlyer(createWorld(TERRACES[0], 1), 'me', { name: 'Me', kiteId, manjhaId: 'saada' });
+  Object.assign(f, { az: 0, el: 0.7, len: 50, heading: 0, tension: 0.3 });
+  for (let i = 0; i < seconds * 60; i++) { applyTo(f, { ...still(), ...hold }); fly(f, { x: 0, s, g }, 1 / 60); }
+  return f;
+}
+assert.ok(soar('gulab', 0.1).el < 0.25, 'without wind an idle kite comes down');
+assert.ok(soar('gulab', 0.1, { pull: true }, 6).el > 0.7, 'pulling keeps it up without wind');
+assert.ok(soar('mirchi', 0.4).el > soar('raja', 0.4).el + 0.2, 'a light kite floats where a heavy one sinks');
+assert.ok(soar('gulab', 0.8).el > 0.55, 'an ordinary breeze carries it');
+assert.ok(soar('raja', 1.6, {}, 3).tension > soar('mirchi', 1.6, {}, 3).tension * 1.4, 'a big kite pulls hard in strong wind');
+assert.ok(soar('mirchi', 0.9, {}, 1, 0.4).el > soar('raja', 0.9, {}, 1, 0.4).el, 'a gust throws a light kite higher');
+assert.ok(soar('gulab', 0.1, { dheel: true }, 3).len < 51 && soar('gulab', 1, { dheel: true }, 3).len > 65, 'dheel needs wind to take the line');
+for (const terrace of TERRACES.slice(0, 5)) for (const kite of KITES) for (let seed = 1; seed < 5; seed++) {
+  const s = createWorld(terrace, seed), f = addFlyer(s, 'me', { name: 'Me', kiteId: kite.id, manjhaId: 'saada' });
+  for (let i = 0; i < 30 * 90; i++) step(s, 1 / 30);
+  assert.ok(f.el > 0.45, `a beginner who does nothing stays up on ${terrace.name} with ${kite.name} (${f.el.toFixed(2)})`);
+}
+const winds = Array.from({ length: 1200 }, (_, i) => windAt(77, i / 2, TERRACES[18].wind).s * 5.2);
+console.log(`last terrace wind: ${Math.min(...winds).toFixed(1)} to ${Math.max(...winds).toFixed(1)} m/s`);
+assert.ok(Math.min(...winds) < 3 && Math.max(...winds) > 9, 'the last terrace has both lulls and strong gusts');
+
 assert.equal(cleanText('<b>fuck</b>'), '');
 assert.equal(cleanDesign({ a: 'url(x)' }, KITES[0].design).a, KITES[0].design.a);
 assert.equal(cleanDesign({ photo: 'data:x' }, KITES[0].design).photo, undefined);

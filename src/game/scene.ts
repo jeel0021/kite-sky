@@ -12,7 +12,7 @@ import { KiteFactory } from './kites';
 import { CAST, People, POSE } from './people';
 import { Thread } from './thread';
 
-type KiteObj = { group: THREE.Group; face: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>; line: Thread; label?: THREE.Sprite; key: string; pos: THREE.Vector3; heading: number; seen: boolean; hurt: number; /** where another line saws on this one: how far along, and how firmly we draw it */ hook: { p: THREE.Vector3; t: number; k: number; on: boolean } };
+type KiteObj = { group: THREE.Group; face: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>; line: Thread; label?: THREE.Sprite; key: string; pos: THREE.Vector3; heading: number; seen: boolean; hurt: number; /** where another line saws on this one: how far along, and how firmly we draw it */ hook: { p: THREE.Vector3; t: number; k: number; on: boolean }; /** the body that flies it */ body: { who: number; flip: boolean; cuts: number; glad: number; hand: THREE.Vector3 | null } };
 type LooseObj = { face: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>; line: Thread; ring: THREE.Sprite; pos: THREE.Vector3; trail: THREE.Vector3[] };
 export type Quality = 'auto' | Tier;
 
@@ -126,7 +126,7 @@ export class Scene {
       this.buildTown(alive);
       await rest(); if (this.disposed) return;
 
-      this.scene.add(this.factory.crowd(this.tier === 'low' ? 60 : 170, rand, ['#d6336c', '#e8a317', '#2f74c0', '#3a9d5d', '#7a3fa0', '#f2ede2', '#d9480f', '#222222', '#c92a2a']));
+      this.scene.add(this.factory.crowd(this.tier === 'low' ? 60 : 170, rand, ['#d6336c', '#e8a317', '#2f74c0', '#3a9d5d', '#7a3fa0', '#f2ede2', '#d9480f', '#222222', '#c92a2a'], this.homes));
       this.buildFlag(alive);
       this.buildBirds(rand, night, alive);
       if (night) this.buildLanterns(rand);
@@ -237,7 +237,7 @@ export class Scene {
     city.people.forEach((p, i) => feet.setMatrixAt(i, at.makeTranslation(p.x, p.y + 0.025, p.z)));
     feet.renderOrder = 1;
     this.scene.add(feet);
-    this.people.crowd(city.people);
+    this.homes = this.people.crowd(city.people, mulberry(t.id + 91));
     const stock = ['neela', 'mirchi', 'kesar'];
     city.spare.forEach((s, i) => {
       const k = kiteById(stock[i]), face = this.factory.mesh(k.design, null);
@@ -317,7 +317,7 @@ export class Scene {
     this.scene.add(group, line);
     let label: THREE.Sprite | undefined;
     if (!mine) { label = nameTag(f.name, f.design.a); this.scene.add(label); }
-    return { group, face, line, label, key: JSON.stringify([f.design, f.kiteId, f.manjhaId, mine]), pos: V(f.x, f.y, f.z), heading: f.heading, seen: true, hurt: 0, hook: { p: V(), t: 0.5, k: 0, on: false } };
+    return { group, face, line, label, key: JSON.stringify([f.design, f.kiteId, f.manjhaId, mine]), pos: V(f.x, f.y, f.z), heading: f.heading, seen: true, hurt: 0, hook: { p: V(), t: 0.5, k: 0, on: false }, body: { who: [...f.id].reduce((n, c) => (n * 31 + c.charCodeAt(0)) >>> 0, 7) % CAST, flip: false, cuts: f.cuts, glad: 0, hand: null } };
   }
 
   private drop(...list: (THREE.Object3D | undefined)[]) {
@@ -397,10 +397,6 @@ export class Scene {
     const fliers: Parameters<People['update']>[1] = [], ropes: Rope[] = [];
     for (const f of v.flyers) {
       const isMe = f.id === me;
-      if (!isMe) {
-        const who = [...f.id].reduce((n, c) => (n * 31 + c.charCodeAt(0)) >>> 0, 7);
-        fliers.push({ x: f.hx, y: f.hy + 0.06, z: f.hz + HAND.z - 0.3, who: who % CAST, tall: 1.76, phase: 0.6, pose: f.down ? POSE.hold : f.dheel ? POSE.release : f.power > 0.45 ? POSE.pull : POSE.hold });
-      }
       let o = this.kites.get(f.id);
       const key = JSON.stringify([f.design, f.kiteId, f.manjhaId, isMe]);
       if (o && o.key !== key) { this.drop(o.group, o.line, o.label); o = undefined; }
@@ -420,15 +416,27 @@ export class Scene {
       o.group.rotateY(Math.sin(this.time * 2.3 + f.hx) * 0.1);
       o.hurt += ((100 - f.health) / 100 - o.hurt) * k;
       const u = o.face.material.uniforms;
-      u.damage.value = Math.max(0, o.hurt - 0.25); u.power.value += (Math.min(1, f.power + f.vel * 0.03) - u.power.value) * k;
+      u.damage.value = Math.max(0, o.hurt - 0.25); u.power.value += (Math.min(1, 0.6 * f.tension + 0.4 * f.power + f.vel * 0.02) - u.power.value) * k;
       o.label?.position.copy(o.pos);
 
-      ropes.push({ f, o, hand: isMe ? grip : V(f.hx + HAND.x, f.hy + HAND.y - 0.1, f.hz + HAND.z - 0.45) });
+      if (isMe) { ropes.push({ f, o, hand: grip }); continue; }
+      // Their body does what their kite shows: arm over arm while they pull, open hands while line runs out, fists up after a cut.
+      const b = o.body;
+      if (f.cuts > b.cuts) b.glad = this.time + 1.8;
+      b.cuts = f.cuts;
+      const pulling = f.pull || f.power > 0.4 || f.slide > 3, reach = Math.sin(this.time * 15 + f.hx) > 0;
+      const pose = f.down ? POSE.hold : this.time < b.glad ? POSE.cheer : f.dheel ? POSE.release : pulling && reach ? POSE.pull : POSE.hold;
+      const man = { x: f.hx, y: f.hy + 0.06, z: f.hz + HAND.z - 0.3, who: b.who, tall: 1.76, phase: 0.6, pose, flip: b.flip };
+      man.flip = b.flip = f.down ? b.flip : this.people.faces(man, o.pos, this.camera.position, b.flip);
+      fliers.push(man);
+      this.people.hand(man, this.camera.position, bent);
+      b.hand = b.hand ? b.hand.lerp(bent, 1 - Math.exp(-dt * 40)) : bent.clone();
+      ropes.push({ f, o, hand: b.hand });
     }
     this.crossLines(v, me, ropes, dt);
     for (const { f, o, hand } of ropes) {
       const len = hand.distanceTo(o.pos), end = o.pos, { p, t, k: held } = o.hook;
-      const slack = Math.max(0.004, 0.032 * Math.exp(-f.tension * 2.6)) * (1 - held * 0.7), drift = v.wind.x * 0.007 * Math.exp(-f.tension * 1.5) * (1 - held);
+      const slack = Math.max(0.004, 0.044 * Math.exp(-f.tension * 3)) * (1 - held * 0.7), drift = v.wind.x * 0.007 * Math.exp(-f.tension * 1.5) * (1 - held);
       const hum = f.contact ? 0.0009 * len : f.power > 0.5 ? 0.02 * f.power : 0, time = this.time;
       const look = o.line.material.uniforms; // a line in a pench stands out
       look.minPx.value = f.id === me ? 1.9 : 1.15 + held * 0.9; look.opacity.value = f.id === me ? 1 : 0.85 + held * 0.15;
@@ -443,7 +451,7 @@ export class Scene {
     this.nose.visible = !!(lead && flying);
     if (lead) { this.nose.quaternion.copy(lead.group.quaternion); this.nose.position.set(0, 1.75, 0).applyQuaternion(lead.group.quaternion).add(lead.pos); }
     for (const [id, o] of this.kites) if (!o.seen) { this.drop(o.group, o.line, o.label); this.kites.delete(id); }
-    this.people.update(dt, fliers);
+    this.people.update(dt, fliers, this.camera);
     this.moveLoose(v, k, dt);
     this.moveSparks(v, dt);
     this.moveFlag(v);
@@ -482,6 +490,7 @@ export class Scene {
     for (const { o } of ropes) o.hook.k += ((o.hook.on ? 1 : 0) - o.hook.k) * (1 - Math.exp(-dt * 16));
   }
   private hooks: THREE.Vector3[] = [];
+  private homes: { at: THREE.Vector3; phase: number }[] = [];
 
   /** Both hands belong to the camera. Returns where the line leaves the fingers, in the world. */
   private placeHands(mine: KiteView | undefined, dt: number) {
@@ -560,11 +569,11 @@ export class Scene {
 
   /** The flag shows the wind that is on its way. */
   private moveFlag(v: View) {
-    const fp = this.flag.geometry.getAttribute('position'), s = v.flag.s, limp = Math.max(0, 1.25 - s), dir = Math.atan2(0.45, v.flag.x || 0.2);
+    const fp = this.flag.geometry.getAttribute('position'), s = v.flag.s, limp = Math.max(0, 1.25 - s), hang = Math.min(1, Math.max(0, (0.75 - s) / 0.5)), out = 1 - hang * 0.7, dir = Math.atan2(0.45, v.flag.x || 0.2);
     for (let i = 0; i < fp.count; i++) {
       const u = (i % 23) / 22, w = Math.floor(i / 23) / 8 - 0.5;
-      const wave = Math.sin(this.time * (4 + s * 5) - u * 7 + w) * 0.13 * u + Math.sin(this.time * (9 + s * 6) - u * 13) * 0.04 * u;
-      fp.setXYZ(i, 4.35 + Math.cos(dir) * u * 1.25 * (1 - limp * 0.4) + wave * Math.sin(dir), 3.95 - w * 0.8 * (1 - u * 0.12) - u * u * limp * 0.95 + wave * 0.25, -4.35 - Math.sin(dir) * u * 1.1 + wave);
+      const wave = Math.sin(this.time * (4 + s * 5) - u * 7 + w) * 0.13 * u * out + Math.sin(this.time * (9 + s * 6) - u * 13) * 0.04 * u * out; // with no wind the cloth folds and hangs
+      fp.setXYZ(i, 4.35 + Math.cos(dir) * u * 1.25 * (1 - limp * 0.4) * out + wave * Math.sin(dir), 3.95 - w * 0.8 * (1 - u * 0.12) - u * u * limp * 0.95 - u * hang * 0.5 + wave * 0.25, -4.35 - Math.sin(dir) * u * 1.1 * out + wave);
     }
     fp.needsUpdate = true;
     this.flag.geometry.computeVertexNormals();
