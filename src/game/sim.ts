@@ -11,16 +11,20 @@ export type Flyer = {
   az: number; el: number; len: number; heading: number; spin: number; vel: number;
   power: number; sinceTug: number; pull: boolean; dheel: boolean; tension: number; slide: number; health: number; down: number;
   score: number; cuts: number; loots: number; lost: number; contact: boolean; grace: number;
+  /** whose line ours is hooked on, and for how long */
+  foe: string; held: number;
   think: number; wait: number; target: string; budget: number; ack: number;
 };
 export type Loose = { id: number; x: number; y: number; z: number; t: number; design: Design; owner: string };
 export type Ev =
   | { type: 'cut'; by: string; victim: string; byName: string; victimName: string; at: Vec }
   | { type: 'loot'; by: string; byName: string; at: Vec };
+/** Two lines sawing at each other, and where on the line of `a`. */
+export type Contact = Vec & { a: string; b: string };
 export type Wind = { x: number; s: number };
 export type World = {
   terrace: Terrace; seed: number; t: number; flyers: Map<string, Flyer>; loose: Loose[];
-  events: Ev[]; contacts: Vec[]; nextLoose: number; rand: () => number;
+  events: Ev[]; contacts: Contact[]; nextLoose: number; rand: () => number;
 };
 
 export const MIN_LEN = 24, MAX_LEN = 110, DOWN_TIME = 3.5;
@@ -68,7 +72,7 @@ function launch(w: World, f: Flyer) {
   f.len = 45 + w.rand() * 15;
   f.heading = (w.rand() - 0.5) * 2;
   f.spin = w.rand() < 0.5 ? -1 : 1;
-  f.vel = 0; f.power = 0; f.sinceTug = 9; f.health = 100; f.down = 0; f.contact = false; f.grace = 2.5; f.dheel = false; f.pull = false; f.tension = 0.3; f.slide = 0;
+  f.vel = 0; f.power = 0; f.sinceTug = 9; f.health = 100; f.down = 0; f.contact = false; f.foe = ''; f.held = 0; f.grace = 2.5; f.dheel = false; f.pull = false; f.tension = 0.3; f.slide = 0;
 }
 
 export function addFlyer(w: World, id: string, p: Profile, bot = false, skill = 0.5): Flyer {
@@ -76,7 +80,7 @@ export function addFlyer(w: World, id: string, p: Profile, bot = false, skill = 
     id, name: p.name, bot, skill, ...freeSpot(w),
     kiteId: p.kiteId, manjhaId: p.manjhaId, design: p.design ?? kiteById(p.kiteId).design,
     az: 0, el: 0, len: 0, heading: 0, spin: 1, vel: 0, power: 0, sinceTug: 9, pull: false, dheel: false, tension: 0.3, slide: 0, health: 100, down: 0,
-    score: 0, cuts: 0, loots: 0, lost: 0, contact: false, grace: 0, think: 0, wait: 0, target: '', budget: 3, ack: 0,
+    score: 0, cuts: 0, loots: 0, lost: 0, contact: false, foe: '', held: 0, grace: 0, think: 0, wait: 0, target: '', budget: 3, ack: 0,
   };
   launch(w, f);
   w.flyers.set(id, f);
@@ -98,14 +102,26 @@ export function kitePos(f: Flyer): Vec {
   return { x: o.x + h * Math.sin(f.az), y: o.y + Math.sin(f.el) * f.len, z: o.z - h * Math.cos(f.az) };
 }
 
+/** Which way a flyer looks: up at their kite, but never so far that the town is lost. */
+export function gaze(p: Vec, eye: Vec) {
+  const flat = Math.hypot(p.x - eye.x, p.z - eye.z);
+  return { pitch: Math.min(0.72, Math.max(0.03, Math.atan2(p.y - eye.y, flat) - 0.36)), yaw: Math.atan2(p.x - eye.x, eye.z - p.z) * 0.85 };
+}
+/** Where a flyer sees the line leave their own hand: it moves with their view, as a raised arm does. */
+function ownGrip(f: Flyer): Vec {
+  const eye = { x: f.x + EYE.x, y: f.y + EYE.y, z: f.z + EYE.z }, { pitch, yaw } = gaze(kitePos(f), eye), sp = Math.sin(pitch), cp = Math.cos(pitch), sy = Math.sin(yaw), cy = Math.cos(yaw), r = 0.3, u = -0.28;
+  return { x: eye.x + sy * cp + r * cy - u * sy * sp, y: eye.y + sp + u * cp, z: eye.z - cy * cp + r * sy + u * cy * sp };
+}
+
 const TUG_LINE = 0.5; // metres of line one tug brings in
 export function tug(f: Flyer) {
   if (f.down > 0 || f.budget < 1) return; // the budget caps how fast anyone, human or modified client, can tug
   f.budget -= 1;
+  const arm = Math.min(1, f.sinceTug / 0.18); // a full pull of the arm moves more line than a nervous twitch
   f.sinceTug = 0;
   f.power = Math.min(1.5, f.power + 0.5);
   f.vel = Math.min(26, f.vel + 7.5 * kiteById(f.kiteId).speed);
-  if (f.len > MIN_LEN) { f.len = Math.max(MIN_LEN, f.len - TUG_LINE); f.slide = Math.min(16, f.slide + 5); }
+  if (f.len > MIN_LEN) { f.len = Math.max(MIN_LEN, f.len - TUG_LINE); f.slide = Math.min(16, f.slide + 5 * arm); }
 }
 
 export function applyTo(f: Flyer, input: Input) {
@@ -167,7 +183,7 @@ const eyeOf = (a: Flyer, b: Flyer): Vec => {
   return { x: s.x + EYE.x, y: s.y + EYE.y, z: s.z + EYE.z };
 };
 /** How far along the real line a point is that appears at `t` on screen. */
-const depth = (t: number, a: Seen, b: Seen) => (t * a.d) / (b.d * (1 - t) + a.d * t);
+export const depth = (t: number, a: { d: number }, b: { d: number }) => (t * a.d) / (b.d * (1 - t) + a.d * t);
 
 /** Where two segments cross (0..1 on each) and the sine of the angle between them. */
 export function cross(a0: Pt, a1: Pt, b0: Pt, b1: Pt): [number, number, number] | null {
@@ -196,6 +212,18 @@ export function wear(a: { slide: number; tension: number; manjhaId: string }, b:
 }
 const lerp3 = (a: Vec, b: Vec, t: number): Vec => ({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, z: a.z + (b.z - a.z) * t });
 
+/** The judge of a pench is the person in it, so their line starts where they see it start. */
+const lineStart = (f: Flyer, other: Flyer) => (!f.bot && other.bot ? ownGrip(f) : handPos(f));
+/** Where the lines of two flyers cross, or null: how far along each, and the sine of the angle. */
+function meet(a: Flyer, b: Flyer): [number, number, number] | null {
+  const eye = eyeOf(a, b), ga = lineStart(a, b), gb = lineStart(b, a), sa = see(ga, eye), ea = see(kitePos(a), eye), sb = see(gb, eye), eb = see(kitePos(b), eye), hit = cross(sa, ea, sb, eb);
+  if (!hit) return null;
+  const ta = depth(hit[0], sa, ea), tb = depth(hit[1], sb, eb);
+  // Right at somebody's fingers does not count, and neither does a kite that only just brushes past.
+  const tip = a.foe === b.id && b.foe === a.id ? 1 : 0.94;
+  return ta < 0.03 || tb < 0.03 || ta > tip || tb > tip ? null : [ta, tb, hit[2]];
+}
+
 function cutDown(w: World, victim: Flyer, by: Flyer, at: Vec) {
   w.loose.push({ id: w.nextLoose++, ...kitePos(victim), t: 0, design: victim.design, owner: victim.id });
   victim.down = DOWN_TIME; victim.lost++; victim.contact = false;
@@ -205,7 +233,7 @@ function cutDown(w: World, victim: Flyer, by: Flyer, at: Vec) {
 
 /** Where `f` must point to cover the line of `t`, as it looks from the eye they share. */
 export function aimAt(f: Flyer, t: Flyer): [number, number] {
-  const eye = eyeOf(f, t), p = lerp3(handPos(t), kitePos(t), 0.72), d = eye.z - p.z, o = handPos(f), reach = Math.cos(f.el) * f.len * Math.cos(f.az), far = reach + eye.z - o.z;
+  const eye = eyeOf(f, t), p = lerp3(lineStart(t, f), kitePos(t), 0.72), d = eye.z - p.z, o = handPos(f), reach = Math.cos(f.el) * f.len * Math.cos(f.az), far = reach + eye.z - o.z;
   const x = eye.x + ((p.x - eye.x) / d) * far - o.x, y = eye.y + ((p.y - eye.y) / d) * far - o.y;
   return [Math.atan2(x, reach), Math.atan2(y, Math.hypot(x, reach))];
 }
@@ -247,7 +275,7 @@ function think(w: World, f: Flyer, dt: number) {
 export function step(w: World, dt: number) {
   w.t += dt;
   const wind = windAt(w.seed, w.t, w.terrace.wind);
-  const flyers = [...w.flyers.values()];
+  const flyers = [...w.flyers.values()], was = new Map(flyers.map((f) => [f, { az: f.az, el: f.el }]));
   for (const f of flyers) {
     if (f.down > 0) { f.down -= dt; if (f.down <= 0) launch(w, f); continue; }
     if (f.bot) think(w, f, dt);
@@ -260,18 +288,22 @@ export function step(w: World, dt: number) {
     for (let j = i + 1; j < flyers.length; j++) {
       const a = flyers[i], b = flyers[j];
       if (a.down > 0 || b.down > 0 || a.grace > 0 || b.grace > 0) continue;
-      const eye = eyeOf(a, b), ha = handPos(a), hb = handPos(b), ka = kitePos(a), kb = kitePos(b);
-      const sa = see(ha, eye), ea = see(ka, eye), sb = see(hb, eye), eb = see(kb, eye);
-      const hit = cross(sa, ea, sb, eb);
+      let hit = meet(a, b);
+      if (!hit && a.contact && b.contact && a.foe === b.id && b.foe === a.id) {
+        // Coated lines hook on each other: once a pench starts they stay crossed until one of them parts.
+        for (const f of [a, b]) Object.assign(f, was.get(f));
+        hit = meet(a, b);
+      }
       if (!hit) continue;
-      const ta = depth(hit[0], sa, ea), tb = depth(hit[1], sb, eb);
-      if (ta < 0.18 || tb < 0.18) continue; // too close to somebody's hands
-      const pa = lerp3(ha, ka, ta), pb = lerp3(hb, kb, tb), at = !a.bot || b.bot ? pa : pb;
-      w.contacts.push(at);
+      const by = !a.bot || b.bot ? a : b, at = lerp3(lineStart(by, by === a ? b : a), kitePos(by), by === a ? hit[0] : hit[1]);
+      w.contacts.push({ a: a.id, b: b.id, ...at });
       touching.add(a); touching.add(b);
+      if (a.foe !== b.id) { a.foe = b.id; a.held = 0; }
+      if (b.foe !== a.id) { b.foe = a.id; b.held = 0; }
+      const tired = 1 + Math.max(0, a.held - 5) * 0.2; // a long pench wears both lines thin, so it always ends
       const edge = (f: Flyer) => (f.bot ? 0.5 + f.skill * 0.5 : 1); // neighbours' lines are blunter on easy terraces
-      a.health -= wear(a, b, hit[2]) * edge(b) * dt;
-      b.health -= wear(b, a, hit[2]) * edge(a) * dt;
+      a.health -= wear(a, b, hit[2]) * edge(b) * tired * dt;
+      b.health -= wear(b, a, hit[2]) * edge(a) * tired * dt;
       if (a.health <= 0 || b.health <= 0) {
         const [loser, winner] = a.health < b.health ? [a, b] : [b, a];
         cutDown(w, loser, winner, at);
@@ -280,6 +312,7 @@ export function step(w: World, dt: number) {
   }
   for (const f of flyers) {
     f.contact = touching.has(f) && f.down <= 0;
+    if (f.contact) f.held += dt; else { f.foe = ''; f.held = 0; }
     if (!f.contact && f.down <= 0) f.health = Math.min(100, f.health + 3 * dt);
   }
 
@@ -293,7 +326,7 @@ export function step(w: World, dt: number) {
     const taker = k.t > 0.8 && flyers.find((f) => {
       if (f.down > 0 || f.id === k.owner) return false;
       const eye = eyeOf(f, f), at = see(k, eye);
-      return segDist(at, see(handPos(f), eye), see(kitePos(f), eye)) < (f.bot ? 0.012 : 0.03);
+      return segDist(at, see(f.bot ? handPos(f) : ownGrip(f), eye), see(kitePos(f), eye)) < (f.bot ? 0.012 : 0.03);
     });
     if (taker) {
       taker.loots++; taker.score += 40;
@@ -313,9 +346,9 @@ export function drainEvents(w: World): Ev[] {
 export type KiteView = {
   id: string; name: string; bot: boolean; hx: number; hy: number; hz: number; x: number; y: number; z: number; heading: number;
   kiteId: string; manjhaId: string; design: Design; health: number; down: boolean; len: number; contact: boolean;
-  score: number; cuts: number; loots: number; lost: number; dheel: boolean; pull: boolean; power: number; tension: number; slide: number; el: number; az: number; vel: number; spin: number; ack: number;
+  score: number; cuts: number; loots: number; lost: number; dheel: boolean; pull: boolean; power: number; tension: number; slide: number; el: number; az: number; vel: number; spin: number; ack: number; foe: string;
 };
-export type View = { t: number; wind: Wind; flag: Wind; flyers: KiteView[]; loose: { id: number; x: number; y: number; z: number; t: number; design: Design }[]; contacts: Vec[] };
+export type View = { t: number; wind: Wind; flag: Wind; flyers: KiteView[]; loose: { id: number; x: number; y: number; z: number; t: number; design: Design }[]; contacts: Contact[] };
 
 const r = (n: number) => Math.round(n * 100) / 100, r3 = (n: number) => Math.round(n * 1000) / 1000;
 
@@ -329,10 +362,10 @@ export function view(w: World): View {
       return {
         id: f.id, name: f.name, bot: f.bot, hx: f.x, hy: f.y, hz: f.z, x: r(p.x), y: r(p.y), z: r(p.z), heading: r(f.heading),
         kiteId: f.kiteId, manjhaId: f.manjhaId, design: f.design, health: Math.round(f.health), down: f.down > 0,
-        len: r(f.len), contact: f.contact, score: f.score, cuts: f.cuts, loots: f.loots, lost: f.lost, dheel: f.dheel, pull: f.pull, power: r(f.power), tension: r(f.tension), slide: r(f.slide), el: r3(f.el), az: r3(f.az), vel: r(f.vel), spin: f.spin, ack: f.ack,
+        len: r(f.len), contact: f.contact, score: f.score, cuts: f.cuts, loots: f.loots, lost: f.lost, dheel: f.dheel, pull: f.pull, power: r(f.power), tension: r(f.tension), slide: r(f.slide), el: r3(f.el), az: r3(f.az), vel: r(f.vel), spin: f.spin, ack: f.ack, foe: f.foe,
       };
     }),
     loose: w.loose.map((k) => ({ id: k.id, x: r(k.x), y: r(k.y), z: r(k.z), t: r(k.t), design: k.design })),
-    contacts: w.contacts.map((c) => ({ x: r(c.x), y: r(c.y), z: r(c.z) })),
+    contacts: w.contacts.map((c) => ({ a: c.a, b: c.b, x: r(c.x), y: r(c.y), z: r(c.z) })),
   };
 }

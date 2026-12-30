@@ -10,7 +10,7 @@ import type { Key } from '@/game/i18n';
 import { encodeChallenge, type Mode, type T } from './App';
 
 export type Result = { score: number; cuts: number; loots: number; won: boolean; stars: number };
-type Hud = { me?: KiteView; top: KiteView[]; status: Session['status']; left: number; ready: boolean; wind: Wind };
+type Hud = { me?: KiteView; foe?: KiteView; top: KiteView[]; status: Session['status']; left: number; ready: boolean; wind: Wind };
 const LIVES = 4, CHALLENGE_TIME = 90;
 const GUJARATI = new Set(['Ahmedabad', 'Vadodara', 'Rajkot', 'Surat', 'Khambhat']);
 const LESSONS: Key[] = ['tutTap', 'tutDheel', 'tutSteer', 'tutCross', 'tutLoot'];
@@ -27,6 +27,7 @@ export default function Game({ mode, save, t, onFinish, onExit, onAgain, onNext 
   const [lesson, setLesson] = useState(0);
   const [result, setResult] = useState<Result | null>(null);
   const [copied, setCopied] = useState(false);
+  const [loading, setLoading] = useState<number | null>(0);
   const [noGl, setNoGl] = useState(false);
   const terrace = TERRACES[mode.terrace], school = mode.kind === 'tutorial';
   // Values that must not restart the game when they change.
@@ -48,7 +49,8 @@ export default function Game({ mode, save, t, onFinish, onExit, onAgain, onNext 
     const { save } = props.current;
     const profile = { name: save.name.trim() || 'Patangbaaz', kiteId: save.kite, manjhaId: save.manjha, design: designOf(save) };
     const rival = mode.kind === 'challenge' ? mode.rival : undefined, seed = Date.now() % 1e9;
-    const session: Session =
+    let session: Session, gone = false;
+    const join = (): Session =>
       mode.kind === 'online' ? onlineSession(mode.terrace, profile, save.secret)
       : mode.kind === 'free' ? localSession(terrace, profile, { seed, bots: 0 })
       : mode.kind === 'tutorial' ? localSession(terrace, profile, { seed: 7, bots: 1, skill: 0 })
@@ -56,14 +58,14 @@ export default function Game({ mode, save, t, onFinish, onExit, onAgain, onNext 
       : localSession(terrace, profile, { seed: mode.seed, bots: 2, rival: rival && { name: rival.n, kiteId: rival.k, manjhaId: rival.m, design: rival.d } });
 
     let scene: Scene;
-    try { scene = new Scene(canvas.current!, terrace, save.quality); } catch (e) { console.error(e); setNoGl(true); session.close(); return; }
+    try { scene = new Scene(canvas.current!, terrace, save.quality); } catch (e) { console.error(e); setNoGl(true); return; }
     kick.current = () => scene.tug();
     setTheme(terrace.sky === 'night');
     const resize = () => scene.resize();
     addEventListener('resize', resize);
     const tongue = GUJARATI.has(terrace.city) ? 'gu' : 'hi';
 
-    let frame = 0, last = performance.now(), sendIn = 0, hudIn = 0, buzzIn = 0, slow = 0, done = false, wasTouching = false;
+    let frame = 0, last = 0, sendIn = 0, hudIn = 0, buzzIn = 0, slow = 0, done = false, wasTouching = false;
     let paid = { score: 0, cuts: 0, loots: 0 }, step = 0, taps = 0, eased = 0, startY = 0, stepAge = 0;
     const next = () => { step++; stepAge = 0; setLesson(step); play.step(); };
     const end = (me: KiteView, won: boolean) => {
@@ -123,14 +125,14 @@ export default function Game({ mode, save, t, onFinish, onExit, onAgain, onNext 
           const mid = Math.min(1, real * 4);
           f.az += (Math.max(-0.05, Math.min(0.3, f.az)) - f.az) * mid; f.el += (Math.max(0.5, Math.min(0.8, f.el)) - f.el) * mid; f.len = Math.max(f.len, 42);
           if (!bot.contact) {
-            const [az, el] = aimAt(bot, f), k = Math.min(1, real * 1.6);
+            const [az, el] = aimAt(bot, f), k = Math.min(1, real * 2.6);
             bot.az += (az - Math.sign(bot.x - f.x) * 0.16 - bot.az) * k; bot.el += (el + 0.05 - bot.el) * k;
           }
         } else if (step < 3) { bot.grace = 1; bot.target = ''; bot.think = 9; } }
         if (step === 0 && taps >= 4) next();
         else if (step === 1) { eased += i.dheel ? real : 0; if (eased > 1.3) { startY = me.y; next(); } }
-        else if (step === 2) { startY = Math.min(startY, me.y); if (me.y > startY + 7 || stepAge > 14) next(); }
-        else if (step === 4 && stepAge > (v.loose.length ? 10 : 3)) next();
+        else if (step === 2) { startY = Math.min(startY, me.y); if (me.y > startY + 7 || stepAge > 9) next(); }
+        else if (step === 4 && stepAge > (v.loose.length ? 7 : 3)) next();
         if (step >= LESSONS.length) end(me, true);
       }
       // Online play has no end, so what was earned is reported as it comes.
@@ -141,11 +143,22 @@ export default function Game({ mode, save, t, onFinish, onExit, onAgain, onNext 
       hudIn -= real;
       if (hudIn <= 0 || events.length) {
         hudIn = 0.1;
-        setHud({ me, top: [...v.flyers].sort((a, b) => b.score - a.score).slice(0, 5), status: session.status, left, ready: true, wind: v.wind });
+        setHud({ me, foe: me?.contact ? v.flyers.find((f) => f.id === me.foe) : undefined, top: [...v.flyers].sort((a, b) => b.score - a.score).slice(0, 5), status: session.status, left, ready: true, wind: v.wind });
       }
     };
-    frame = requestAnimationFrame(loop);
-    return () => { cancelAnimationFrame(frame); removeEventListener('resize', resize); clearTimeout(hold.current); quiet(); session.close(); scene.dispose(); };
+    // Nothing moves until everything is ready: the first picture the player sees is already smooth.
+    const show = (part: number) => { if (!gone) setLoading(part); };
+    void (async () => {
+      setLoading(0);
+      await scene.load(show); if (gone) return;
+      session = join();
+      while (!session.view?.flyers.some((f) => f.id === session.id)) { session.update(0); await new Promise((r) => setTimeout(r, 40)); if (gone) return session.close(); }
+      await scene.warm(session.view, session.id, show); if (gone) return;
+      last = performance.now();
+      frame = requestAnimationFrame(loop);
+      setLoading(null);
+    })().catch((e) => { console.error(e); if (!gone) setNoGl(true); });
+    return () => { gone = true; cancelAnimationFrame(frame); removeEventListener('resize', resize); clearTimeout(hold.current); quiet(); session?.close(); scene.dispose(); };
   }, [mode, terrace, school, buzz]);
 
   useEffect(() => {
@@ -180,7 +193,10 @@ export default function Game({ mode, save, t, onFinish, onExit, onAgain, onNext 
     onContextMenu: (e: React.MouseEvent) => e.preventDefault(),
   });
   const kitesLeft = Math.max(0, LIVES + (me?.loots ?? 0) - (me?.lost ?? 0));
-  const tip = result ? '' : school && lesson < LESSONS.length ? t(LESSONS[lesson]) : me?.contact ? t('penchTip') : me && !me.down && me.len < MIN_LEN + 3 ? t('shortLine') : '';
+  const foe = hud.foe, pench = !!me?.contact && !!foe;
+  const word: Key | '' = !pench ? '' : me.len < MIN_LEN + 2 && !me.dheel ? 'shortLine' : me.len > MAX_LEN - 3 && me.dheel ? 'lineOut' : me.slide < 2 ? 'penchStill' : me.health >= foe.health ? 'penchWin' : 'penchLose';
+  const tip = result || pench ? '' : // the pench panel says what to do, and the sky stays clear for the crossing
+    school && lesson < LESSONS.length ? t(LESSONS[lesson]) : me?.contact ? '' : me && !me.down && me.len < MIN_LEN + 3 ? t('shortLine') : '';
 
   return (
     <div className="game">
@@ -215,7 +231,13 @@ export default function Game({ mode, save, t, onFinish, onExit, onAgain, onNext 
         </div>
       )}
 
-      {me?.contact && !result && <div className="hud pench"><strong>PENCH</strong><i><em style={{ width: `${me.health}%`, background: me.health < 35 ? '#ff5a4f' : '#7bdc8b' }} /></i></div>}
+{pench && !result && (
+        <div className={`hud pench ${word}`}>
+          <strong>PENCH</strong>
+          <div><span>{t('you')}<i><em style={{ width: `${me.health}%` }} /></i></span><b>×</b><span>{foe.name}<i><em style={{ width: `${foe.health}%` }} /></i></span></div>
+          {word && <p>{t(word)}</p>}
+        </div>
+      )}
       {tip && <div key={tip} className={`hud tip ${school ? 'lesson' : ''}`}>{tip}{school && <span>{LESSONS.map((l, i) => <i key={l} className={i <= lesson ? 'on' : ''} />)}</span>}</div>}
       {toast && !result && <div key={toast.id} className={`hud toast ${toast.big ? 'big' : ''}`}>{toast.text}</div>}
 
@@ -227,6 +249,9 @@ export default function Game({ mode, save, t, onFinish, onExit, onAgain, onNext 
       )}
 
       {mode.kind === 'online' && hud.status !== 'live' && <div className="overlay pass"><p className="tipbox">{t(hud.ready ? 'offline' : 'connecting')}</p></div>}
+      <div className={`curtain ${loading === null || noGl ? 'open' : ''}`} style={{ backgroundImage: `linear-gradient(#0b122233, #0b1222cc), url(/art/far-${terrace.style}.webp), url(/art/sky-${terrace.sky}.webp)` }}>
+        <h2>{terrace.name}</h2><p>{terrace.city}</p><i><em style={{ transform: `scaleX(${loading ?? 1})` }} /></i><small>{t('loading')}</small>
+      </div>
       {noGl && <div className="overlay"><p>WebGL is not available in this browser.</p><button onClick={onExit}>{t('menu')}</button></div>}
       <div className="rotate"><svg viewBox="0 0 48 48"><rect x="15" y="6" width="18" height="34" rx="3" /><path d="M39 18a18 18 0 0 1-6 22M9 30A18 18 0 0 1 15 8" /></svg><p>{t('rotate')}</p></div>
 

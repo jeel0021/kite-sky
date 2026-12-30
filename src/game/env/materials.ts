@@ -6,10 +6,21 @@ import tiles from './tiles.json';
 export type MaterialName = keyof typeof tiles;
 export const tileSize = (name: MaterialName) => tiles[name] as [number, number];
 
-const loader = new THREE.TextureLoader();
+/** Everything a terrace downloads goes through here, so the game knows when it has all arrived. */
+export const loads = new THREE.LoadingManager();
+let busy = false, waiting: (() => void)[] = [];
+loads.onStart = () => { busy = true; };
+loads.onLoad = () => { busy = false; waiting.forEach((f) => f()); waiting = []; };
+export const settled = () => (busy ? new Promise<void>((r) => { waiting.push(r); setTimeout(r, 25_000); }) : Promise.resolve());
+
+// Pictures are decoded away from the main thread, already turned the way the graphics card wants them.
+const loader = new THREE.ImageBitmapLoader(loads).setOptions({ imageOrientation: 'flipY', premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
 /** A picture from public/art. The surface keeps its plain look until (and unless) it loads. */
 export function loadTexture(path: string, apply: (t: THREE.Texture) => void, colour = true) {
-  loader.load(`/art/${path}.webp`, (t) => {
+  loader.load(`/art/${path}.webp`, (image) => {
+    const t = new THREE.Texture(image);
+    t.flipY = false; t.needsUpdate = true;
+    t.addEventListener('dispose', () => image.close());
     if (colour) t.colorSpace = THREE.SRGBColorSpace;
     t.anisotropy = 8;
     apply(t);

@@ -63,7 +63,6 @@ export class SkyDome {
       if (!alive()) return t.dispose();
       t.wrapS = THREE.MirroredRepeatWrapping;
       this.dome.material.uniforms.map.value = t; this.dome.material.uniforms.has.value = 1;
-      this.lightFromSky();
     });
 
     this.sun = new THREE.DirectionalLight(m.sun, m.light);
@@ -71,7 +70,6 @@ export class SkyDome {
     fill.position.set(0.2, 0.6, 1);
     scene.add(this.sun, this.sun.target, fill);
     scene.environmentIntensity = m.ambient;
-    this.lightFromSky();
 
     // Two rings of real skyline behind the built town, each paler than the one before.
     const ring = (radius: number, height: number, lift: number, turn: number, fade: number) => {
@@ -123,7 +121,7 @@ export class SkyDome {
   }
 
   /** Bake the sky (and a warm town floor) into an environment map, so shadows are lit by the real sky colours. */
-  private lightFromSky() {
+  lightFromSky() {
     const small = new THREE.Scene(), dome = new THREE.Mesh(this.dome.geometry, this.dome.material);
     const ground = new THREE.Mesh(new THREE.SphereGeometry(800, 24, 12, 0, Math.PI * 2, Math.PI / 2 + 0.02, Math.PI / 2), new THREE.MeshBasicMaterial({ color: new THREE.Color(this.mood.haze).multiply(new THREE.Color('#8a7460')), side: THREE.BackSide }));
     small.add(dome, ground);

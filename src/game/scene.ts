@@ -2,17 +2,17 @@
 import * as THREE from 'three';
 import type { Terrace } from './data';
 import { kiteById, manjhaById } from './data';
-import { EYE, HAND, mulberry, type KiteView, type Vec, type View } from './sim';
+import { cross, depth, EYE, gaze, HAND, mulberry, type KiteView, type Vec, type View } from './sim';
 import { buildCity } from './env/city';
 import type { Kind } from './env/batch';
-import { loadTexture, makeMaterials, type MaterialName, type Tier } from './env/materials';
+import { loadTexture, loads, makeMaterials, settled, type MaterialName, type Tier } from './env/materials';
 import { placeProps } from './env/props';
 import { SkyDome } from './env/sky';
 import { KiteFactory } from './kites';
 import { CAST, People, POSE } from './people';
 import { Thread } from './thread';
 
-type KiteObj = { group: THREE.Group; face: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>; line: Thread; label?: THREE.Sprite; key: string; pos: THREE.Vector3; heading: number; seen: boolean; hurt: number };
+type KiteObj = { group: THREE.Group; face: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>; line: Thread; label?: THREE.Sprite; key: string; pos: THREE.Vector3; heading: number; seen: boolean; hurt: number; /** where another line saws on this one: how far along, and how firmly we draw it */ hook: { p: THREE.Vector3; t: number; k: number; on: boolean } };
 type LooseObj = { face: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>; line: Thread; ring: THREE.Sprite; pos: THREE.Vector3; trail: THREE.Vector3[] };
 export type Quality = 'auto' | Tier;
 
@@ -50,6 +50,17 @@ function nameTag(text: string, colour: string) {
   return s;
 }
 
+type Rope = { f: KiteView; o: KiteObj; hand: THREE.Vector3 };
+const bent = new THREE.Vector3(); // scratch
+type Dot = { x: number; y: number };
+/** How far along a..b the point nearest to c..d is, for two lines that do not cross. */
+function near(a: Dot, b: Dot, c: Dot, d: Dot) {
+  const gap = (p: Dot, q: Dot, r: Dot): [number, number] => { const x = r.x - q.x, y = r.y - q.y, t = Math.min(1, Math.max(0, ((p.x - q.x) * x + (p.y - q.y) * y) / (x * x + y * y || 1))); return [Math.hypot(p.x - q.x - x * t, p.y - q.y - y * t), t]; };
+  const [toC, tc] = gap(c, a, b), [toD, td] = gap(d, a, b), [fromA] = gap(a, c, d), [fromB] = gap(b, c, d), best = Math.min(toC, toD, fromA, fromB);
+  return best === toC ? tc : best === toD ? td : best === fromA ? 0 : 1;
+}
+const rest = () => new Promise<void>((r) => setTimeout(r));
+
 /** Where the line lies in each hand picture, in pixels of 768: `line` leaves for the kite, `tail` comes from the reel. */
 const GRIPS = { hold: { line: [176, 168], tail: [195, 374] }, pull: { line: [190, 174], tail: [210, 374] }, release: { line: [350, 197], tail: [220, 375] } } as const;
 
@@ -58,16 +69,16 @@ export class Scene {
   private renderer: THREE.WebGLRenderer;
   private scene = new THREE.Scene();
   private camera = new THREE.PerspectiveCamera(FOV, 1, 0.1, 2200);
-  private sky: SkyDome;
-  private factory: KiteFactory;
-  private people: People;
+  private sky!: SkyDome;
+  private factory!: KiteFactory;
+  private people!: People;
   private kites = new Map<string, KiteObj>();
   private loose = new Map<number, LooseObj>();
   private flag!: THREE.Mesh<THREE.PlaneGeometry>;
   private birds!: THREE.InstancedMesh;
   private birdPath: { r: number; h: number; p: number; s: number; z: number }[] = [];
   private lanterns: { mesh: THREE.InstancedMesh; halo: THREE.Points; at: { x: number; z: number; phase: number }[] } | null = null;
-  private sparks: THREE.Points;
+  private sparks!: THREE.Points;
   private spark: { p: THREE.Vector3; v: THREE.Vector3; life: number }[] = Array.from({ length: 70 }, () => ({ p: V(0, -500), v: V(), life: 0 }));
   private hands = new THREE.Group();
   private hand!: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>;
@@ -86,6 +97,7 @@ export class Scene {
   private disposed = false;
   private dot = softDot();
   private pixel: number;
+  private focus = 0; private saw = V(); private fov = FOV; private working = false;
   private slow = 0; private counted = 0; private spent = 0;
   private nose = new THREE.Mesh(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute([0, 0.34, 0, -0.3, -0.2, 0, 0, -0.06, 0, 0, 0.34, 0, 0, -0.06, 0, 0.3, -0.2, 0], 3)), new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.8, depthTest: false, side: THREE.DoubleSide, toneMapped: false, fog: false }));
   private ringMap = canvasTexture(128, 128, (g) => { g.strokeStyle = '#ffe08a'; g.lineWidth = 7; g.setLineDash([26, 14]); g.beginPath(); g.arc(64, 64, 54, 0, 7); g.stroke(); });
@@ -95,28 +107,86 @@ export class Scene {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
     this.pixel = Math.min(window.devicePixelRatio, this.tier === 'high' ? 2 : this.tier === 'medium' ? 1.5 : 1.15);
     this.renderer.setPixelRatio(this.pixel);
-    const t = terrace, alive = () => !this.disposed, rand = mulberry(t.id * 31 + 7), night = t.sky === 'night';
-    this.sky = new SkyDome(this.scene, this.renderer, t.sky, t.style, t.id * 13 + 1, this.tier, alive);
-    const m = this.sky.mood, tint = new THREE.Color(m.tint), haze = new THREE.Color(m.haze), sun = new THREE.Color(m.sun);
-    Thread.sun.value.copy(sun); Thread.haze.value.copy(haze); Thread.fog.value = m.fog * 0.6;
-    this.factory = new KiteFactory({ sun: sun.clone().multiplyScalar(night ? 0.35 : 1), sunDir: this.sky.sunDir, sky: tint.clone().multiplyScalar(night ? 0.95 : 1), haze, fog: m.fog * 0.55, glow: night ? 0.25 : 0 }, alive);
-    this.people = new People(this.scene, tint, haze, m.fog, sun, this.tier, alive);
-    this.buildTown(alive);
-
-    this.scene.add(this.factory.crowd(this.tier === 'low' ? 60 : 170, rand, ['#d6336c', '#e8a317', '#2f74c0', '#3a9d5d', '#7a3fa0', '#f2ede2', '#d9480f', '#222222', '#c92a2a']));
-    this.buildFlag(alive);
-    this.buildBirds(rand, night, alive);
-    if (night) this.buildLanterns(rand);
-    this.buildHands(tint, alive);
-
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(this.spark.length * 3), 3));
-    this.sparks = new THREE.Points(g, new THREE.PointsMaterial({ color: '#ffd98a', size: 0.4, map: this.dot, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false, fog: false }));
-    this.sparks.frustumCulled = false; this.sparks.renderOrder = 5;
-    this.nose.renderOrder = 4;
-    this.scene.add(this.sparks, this.nose, this.camera);
-    this.resize();
   }
+
+  /**
+   * Getting ready happens in two steps behind the loading screen, so that nothing is left to do in play.
+   * First: grow the town and download everything.
+   */
+  load(progress: (part: number) => void) {
+    return this.work(async () => {
+      loads.onProgress = (_, done, total) => { if (!this.disposed) progress((done / total) * 0.8); };
+      const t = this.terrace, alive = () => !this.disposed, rand = mulberry(t.id * 31 + 7), night = t.sky === 'night';
+      this.sky = new SkyDome(this.scene, this.renderer, t.sky, t.style, t.id * 13 + 1, this.tier, alive);
+      const m = this.sky.mood, tint = new THREE.Color(m.tint), haze = new THREE.Color(m.haze), sun = new THREE.Color(m.sun);
+      Thread.sun.value.copy(sun); Thread.haze.value.copy(haze); Thread.fog.value = m.fog * 0.6;
+      this.factory = new KiteFactory({ sun: sun.clone().multiplyScalar(night ? 0.35 : 1), sunDir: this.sky.sunDir, sky: tint.clone().multiplyScalar(night ? 0.95 : 1), haze, fog: m.fog * 0.55, glow: night ? 0.25 : 0 }, alive);
+      this.people = new People(this.scene, tint, haze, m.fog, sun, this.tier, alive);
+      await rest(); if (this.disposed) return;
+      this.buildTown(alive);
+      await rest(); if (this.disposed) return;
+
+      this.scene.add(this.factory.crowd(this.tier === 'low' ? 60 : 170, rand, ['#d6336c', '#e8a317', '#2f74c0', '#3a9d5d', '#7a3fa0', '#f2ede2', '#d9480f', '#222222', '#c92a2a']));
+      this.buildFlag(alive);
+      this.buildBirds(rand, night, alive);
+      if (night) this.buildLanterns(rand);
+      this.buildHands(tint, alive);
+
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(this.spark.length * 3), 3));
+      this.sparks = new THREE.Points(g, new THREE.PointsMaterial({ color: '#ffd98a', size: 0.4, map: this.dot, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false, fog: false }));
+      this.sparks.frustumCulled = false; this.sparks.renderOrder = 5;
+      this.nose.renderOrder = 4;
+      this.scene.add(this.sparks, this.nose, this.camera);
+      this.resize();
+      await settled();
+    });
+  }
+
+  /** Second, with the players known: send pictures to the graphics card, build every shader, and choose a sharpness this device can hold. */
+  warm(v: View, me: string, progress: (part: number) => void) {
+    return this.work(async () => {
+      this.arrange(v, me, 0);
+      await settled(); if (this.disposed) return;
+      let since = performance.now();
+      for (const t of this.textures()) if (t.image) {
+        this.renderer.initTexture(t);
+        if (performance.now() - since > 14) { await rest(); if (this.disposed) return; since = performance.now(); }
+      }
+      progress(0.86);
+      this.sky.lightFromSky();
+      await rest(); if (this.disposed) return;
+      await this.renderer.compileAsync(this.scene, this.camera); if (this.disposed) return;
+      progress(0.95);
+      this.draw(); // also draws the shadows, once
+      await rest(); if (this.disposed) return;
+      const least = Math.min(this.pixel, this.tier === 'high' ? 1 : 0.8);
+      this.cost();
+      if (!this.fixed) for (let i = 0; i < 3; i++) {
+        const goal = 12.5, ms = Math.min(this.cost(), this.cost(), this.cost());
+        await rest(); if (this.disposed) return;
+        if (ms <= goal || this.pixel <= least) break;
+        this.pixel = Math.max(least, this.pixel * Math.max(0.7, Math.sqrt(goal / ms))); this.renderer.setPixelRatio(this.pixel); this.resize();
+      }
+      this.draw();
+      this.time = this.intro = 0;
+      progress(1);
+    });
+  }
+
+  /** Runs one loading step. If the player leaves in the middle, the clean-up waits for the step to stop. */
+  private async work(job: () => Promise<void>) {
+    await rest(); if (this.disposed) return;
+    this.working = true;
+    try { await job(); } finally { this.working = false; if (this.disposed) this.clear(); }
+  }
+  /** Milliseconds the graphics card really needs for one picture. */
+  private cost() {
+    const gl = this.renderer.getContext(), from = performance.now();
+    this.draw(); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
+    return performance.now() - from;
+  }
+  private draw() { this.renderer.render(this.scene, this.camera); }
 
   /** Houses, terrace and props, grown from the terrace seed. Shadows are drawn once: the town never moves. */
   private buildTown(alive: () => boolean) {
@@ -247,7 +317,7 @@ export class Scene {
     this.scene.add(group, line);
     let label: THREE.Sprite | undefined;
     if (!mine) { label = nameTag(f.name, f.design.a); this.scene.add(label); }
-    return { group, face, line, label, key: JSON.stringify([f.design, f.kiteId, f.manjhaId, mine]), pos: V(f.x, f.y, f.z), heading: f.heading, seen: true, hurt: 0 };
+    return { group, face, line, label, key: JSON.stringify([f.design, f.kiteId, f.manjhaId, mine]), pos: V(f.x, f.y, f.z), heading: f.heading, seen: true, hurt: 0, hook: { p: V(), t: 0.5, k: 0, on: false } };
   }
 
   private drop(...list: (THREE.Object3D | undefined)[]) {
@@ -268,14 +338,17 @@ export class Scene {
     this.renderer.setSize(w, h, false);
     this.renderer.getDrawingBufferSize(Thread.res);
     this.camera.aspect = w / h;
-    this.camera.fov = w < h ? 82 : FOV;
+    this.camera.fov = this.fov = w < h ? 82 : FOV;
     this.camera.updateProjectionMatrix();
   }
 
   /** Something happened: shake the view, throw sparks or paper, and let the neighbours shout. */
   cut(at: Vec, mine: boolean) {
     this.shake = Math.max(this.shake, mine ? 1 : 0.15);
-    for (const s of this.spark) { s.p.set(at.x, at.y, at.z); s.v.set(Math.random() - 0.5, Math.random() - 0.35, Math.random() - 0.5).normalize().multiplyScalar(2 + Math.random() * 9); s.life = 0.35 + Math.random() * 0.6; }
+    if (mine) at = this.saw; // where the player saw the lines cross
+    const far = Math.min(1, this.camera.position.distanceTo(V(at.x, at.y, at.z)) / 45);
+    (this.sparks.material as THREE.PointsMaterial).size = Math.max(0.06, 0.42 * far);
+    for (const s of this.spark) { s.p.set(at.x, at.y, at.z); s.v.set(Math.random() - 0.5, Math.random() - 0.35, Math.random() - 0.5).normalize().multiplyScalar((2 + Math.random() * 9) * far); s.life = 0.35 + Math.random() * 0.6; }
     if (mine) this.people.cheer(2.6);
   }
   tug() { this.handKick = 1; }
@@ -292,8 +365,13 @@ export class Scene {
   }
 
   render(v: View, me: string, dt: number) {
-    this.time += dt;
     this.watchSpeed(dt);
+    this.arrange(v, me, dt);
+    this.draw();
+  }
+
+  private arrange(v: View, me: string, dt: number) {
+    this.time += dt;
     this.intro = Math.min(1, this.intro + dt / 2.2);
     const k = 1 - Math.exp(-dt * 16);
     const mine = v.flyers.find((f) => f.id === me), base = mine ?? { hx: 0, hy: 0, hz: 0 };
@@ -303,10 +381,11 @@ export class Scene {
 
     // The eye first: everything else is drawn from here.
     const eye = V(base.hx + EYE.x, base.hy + EYE.y, base.hz + EYE.z), own = this.kites.get(me), flying = own && mine && !mine.down;
-    const rise = flying ? Math.atan2(own.pos.y - eye.y, Math.hypot(own.pos.x - eye.x, own.pos.z - eye.z)) : 0.42;
-    const pitch = Math.min(0.72, Math.max(0.03, rise - 0.36)), yaw = flying ? Math.atan2(own.pos.x - eye.x, eye.z - own.pos.z) * 0.85 : 0;
+    const { pitch, yaw } = flying ? gaze(own.pos, eye) : { pitch: 0.06, yaw: 0 };
     const ease = 1 - (1 - this.intro) ** 3, p = -0.2 + (pitch + 0.2) * ease; // the game opens on the terrace, then looks up
     this.look.lerp(V(eye.x + Math.sin(yaw) * 40, eye.y + Math.tan(p) * 40, eye.z - Math.cos(yaw) * 40), this.intro < 1 ? 1 : 1 - Math.exp(-dt * 2.6));
+    this.focus += ((mine?.contact ? 1 : 0) - this.focus) * (1 - Math.exp(-dt * 3)); // lean in while lines are locked
+    if (Math.abs(this.camera.fov - this.fov * (1 - 0.12 * this.focus)) > 0.01) { this.camera.fov = this.fov * (1 - 0.12 * this.focus); this.camera.updateProjectionMatrix(); }
     this.shake *= Math.exp(-dt * 5);
     const sh = this.shake * 0.05 + (mine?.contact ? 0.006 + mine.tension * 0.004 : 0);
     this.camera.position.copy(eye).add(V(Math.sin(this.time * 0.9) * 0.012 + Math.sin(this.time * 47) * sh, Math.sin(this.time * 1.3) * 0.012 + Math.cos(this.time * 53) * sh, 0));
@@ -315,7 +394,7 @@ export class Scene {
     const grip = this.placeHands(mine, dt);
 
     for (const o of this.kites.values()) o.seen = false;
-    const fliers: Parameters<People['update']>[1] = [];
+    const fliers: Parameters<People['update']>[1] = [], ropes: Rope[] = [];
     for (const f of v.flyers) {
       const isMe = f.id === me;
       if (!isMe) {
@@ -344,13 +423,20 @@ export class Scene {
       u.damage.value = Math.max(0, o.hurt - 0.25); u.power.value += (Math.min(1, f.power + f.vel * 0.03) - u.power.value) * k;
       o.label?.position.copy(o.pos);
 
-      const hand = isMe ? grip : V(f.hx + HAND.x, f.hy + HAND.y - 0.1, f.hz + HAND.z - 0.45), len = hand.distanceTo(o.pos), end = o.pos;
-      const slack = Math.max(0.004, 0.032 * Math.exp(-f.tension * 2.6)) * (f.contact ? 0.4 : 1), drift = v.wind.x * 0.007 * Math.exp(-f.tension * 1.5);
-      const hum = f.contact ? 0.05 : f.power > 0.5 ? 0.02 * f.power : 0, time = this.time;
+      ropes.push({ f, o, hand: isMe ? grip : V(f.hx + HAND.x, f.hy + HAND.y - 0.1, f.hz + HAND.z - 0.45) });
+    }
+    this.crossLines(v, me, ropes, dt);
+    for (const { f, o, hand } of ropes) {
+      const len = hand.distanceTo(o.pos), end = o.pos, { p, t, k: held } = o.hook;
+      const slack = Math.max(0.004, 0.032 * Math.exp(-f.tension * 2.6)) * (1 - held * 0.7), drift = v.wind.x * 0.007 * Math.exp(-f.tension * 1.5) * (1 - held);
+      const hum = f.contact ? 0.0009 * len : f.power > 0.5 ? 0.02 * f.power : 0, time = this.time;
+      const look = o.line.material.uniforms; // a line in a pench stands out
+      look.minPx.value = f.id === me ? 1.9 : 1.15 + held * 0.9; look.opacity.value = f.id === me ? 1 : 0.85 + held * 0.15;
       o.line.lay((s, out) => {
         const bow = Math.sin(Math.PI * s);
         out.lerpVectors(hand, end, s);
         out.y -= bow * len * slack; out.x += bow * len * drift + (hum ? Math.sin(s * 34 - time * 70) * hum * bow : 0);
+        if (held > 0.01) { if (s < t) bent.lerpVectors(hand, p, s / t); else bent.lerpVectors(p, end, (s - t) / (1 - t)); out.lerp(bent, held); }
       });
     }
     const lead = this.kites.get(me); // a small arrow ahead of our kite's nose: this is where a pull will take it
@@ -362,8 +448,40 @@ export class Scene {
     this.moveSparks(v, dt);
     this.moveFlag(v);
     this.moveSkyLife(dt);
-    this.renderer.render(this.scene, this.camera);
   }
+
+  /** Where lines saw at each other both are bent through the same place on screen, towards the one that is pulled harder. */
+  private crossLines(v: View, me: string, ropes: Rope[], dt: number) {
+    const hooks = this.hooks; hooks.length = 0;
+    for (const { o } of ropes) o.hook.on = false;
+    const see = (q: THREE.Vector3) => { const d = Math.max(0.05, -bent.copy(q).applyMatrix4(this.camera.matrixWorldInverse).z); bent.copy(q).project(this.camera); return { x: bent.x * this.camera.aspect, y: bent.y, d }; };
+    for (const c of v.contacts) {
+      const a = ropes.find((r) => r.f.id === c.a), b = ropes.find((r) => r.f.id === c.b);
+      if (!a || !b) continue;
+      const a0 = see(a.hand), a1 = see(a.o.pos), b0 = see(b.hand), b1 = see(b.o.pos), hit = cross(a0, a1, b0, b1);
+      const push = Math.max(-1, Math.min(1, b.f.tension + b.f.slide * 0.06 - a.f.tension - a.f.slide * 0.06)), shiver = Math.sin(this.time * 58) * 0.004;
+      [a, b].forEach((r, i) => {
+        const h = r.o.hook, [from, to] = i ? [b0, b1] : [a0, a1];
+        // When the drawn lines just miss each other, both lean over to the middle of the gap.
+        const s = hit ? hit[i] : near(i ? b0 : a0, i ? b1 : a1, i ? a0 : b0, i ? a1 : b1);
+        h.t = Math.min(0.97, Math.max(0.03, depth(s, from, to)));
+        h.p.lerpVectors(r.hand, r.o.pos, h.t);
+        const d = Math.max(0.3, -bent.copy(h.p).applyMatrix4(this.camera.matrixWorldInverse).z);
+        if (!hit) {
+          const o = i ? { x: a0.x + (a1.x - a0.x) * near(a0, a1, b0, b1), y: a0.y + (a1.y - a0.y) * near(a0, a1, b0, b1) } : { x: b0.x + (b1.x - b0.x) * near(b0, b1, a0, a1), y: b0.y + (b1.y - b0.y) * near(b0, b1, a0, a1) };
+          const px = from.x + (to.x - from.x) * s, py = from.y + (to.y - from.y) * s, k = d * Math.tan((this.camera.fov * Math.PI) / 360) * 0.5;
+          h.p.addScaledVector(bent.setFromMatrixColumn(this.camera.matrixWorld, 0), (o.x - px) * k).addScaledVector(bent.setFromMatrixColumn(this.camera.matrixWorld, 1), (o.y - py) * k);
+        }
+        h.p.y += d * shiver; h.p.x += d * push * 0.022 * Math.sign(b1.x - a1.x || 1);
+        h.on = true;
+      });
+      const mine = a.f.id === me || b.f.id === me, seen = b.f.id === me ? b : a;
+      hooks.push(seen.o.hook.p);
+      if (mine) this.saw.copy(seen.o.hook.p);
+    }
+    for (const { o } of ropes) o.hook.k += ((o.hook.on ? 1 : 0) - o.hook.k) * (1 - Math.exp(-dt * 16));
+  }
+  private hooks: THREE.Vector3[] = [];
 
   /** Both hands belong to the camera. Returns where the line leaves the fingers, in the world. */
   private placeHands(mine: KiteView | undefined, dt: number) {
@@ -429,10 +547,11 @@ export class Scene {
 
   private moveSparks(v: View, dt: number) {
     const sp = this.sparks.geometry.getAttribute('position') as THREE.BufferAttribute;
-    let fresh = v.contacts.length ? 2 : 0;
+    let fresh = this.hooks.length ? 1 : 0;
+    const size = (this.sparks.material as THREE.PointsMaterial);
     this.spark.forEach((s, i) => {
-      if (s.life > 0) { s.life -= dt; s.v.y -= 7 * dt; s.p.addScaledVector(s.v, dt); }
-      else if (fresh && Math.random() < 0.6) { fresh--; const c = v.contacts[i % v.contacts.length]; s.p.set(c.x, c.y, c.z); s.v.set(Math.random() - 0.5, Math.random() - 0.2, Math.random() - 0.5).multiplyScalar(7); s.life = 0.12 + Math.random() * 0.22; }
+      if (s.life > 0) { s.life -= dt; s.v.y -= 16 * size.size * dt; s.p.addScaledVector(s.v, dt); }
+      else if (fresh && Math.random() < 0.6) { fresh--; const c = this.hooks[i % this.hooks.length], far = Math.min(1, c.distanceTo(this.camera.position) / 45); size.size = Math.max(0.05, 0.2 * far); s.p.copy(c); s.v.set(Math.random() - 0.5, Math.random() - 0.2, Math.random() - 0.5).multiplyScalar(13 * far); s.life = 0.1 + Math.random() * 0.22; }
       else s.p.y = -500;
       sp.setXYZ(i, s.p.x, s.p.y, s.p.z);
     });
@@ -472,21 +591,29 @@ export class Scene {
     mesh.instanceMatrix.needsUpdate = hp.needsUpdate = true;
   }
 
-  dispose() {
-    this.disposed = true;
-    const textures = new Set<THREE.Texture>([this.dot, this.ringMap, ...Object.values(this.handMaps)]);
+  /** Every picture in use, for sending to the graphics card and for throwing away. */
+  private textures() {
+    const all = new Set<THREE.Texture>([this.dot, this.ringMap, ...Object.values(this.handMaps)]);
+    this.scene.traverse((o) => {
+      for (const m of [(o as THREE.Mesh).material ?? []].flat() as (THREE.MeshStandardMaterial & { uniforms?: Record<string, THREE.IUniform> })[])
+        for (const x of [...Object.values(m), ...Object.values(m.uniforms ?? {}).map((u) => u.value)]) if ((x as THREE.Texture)?.isTexture) all.add(x as THREE.Texture);
+    });
+    return all;
+  }
+
+  dispose() { this.disposed = true; if (!this.working) this.clear(); }
+
+  private clear() {
+    const textures = this.textures();
     this.scene.traverse((o) => {
       const mesh = o as THREE.Mesh;
       mesh.geometry?.dispose();
-      for (const m of [mesh.material ?? []].flat() as (THREE.MeshStandardMaterial & { uniforms?: Record<string, THREE.IUniform> })[]) {
-        for (const x of [...Object.values(m), ...Object.values(m.uniforms ?? {}).map((u) => u.value)]) if ((x as THREE.Texture)?.isTexture) textures.add(x as THREE.Texture);
-        m.dispose();
-      }
+      for (const m of [mesh.material ?? []].flat()) m.dispose();
       if (o instanceof THREE.InstancedMesh) o.dispose();
       if (o instanceof THREE.Light) o.dispose();
     });
     textures.forEach((t) => t.dispose());
-    this.factory.dispose(); this.sky.dispose();
+    this.factory?.dispose(); this.sky?.dispose();
     this.scene.clear();
     this.renderer.dispose();
   }
