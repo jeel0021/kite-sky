@@ -332,7 +332,7 @@ export class Scene {
       let person = this.people.get(f.id);
       if (!person && !isMe) {
         const group = makePerson(f.design.a);
-        const label = textSprite(f.name, 0.55);
+        const label = textSprite(f.name, 0.32);
         label.position.y = 2.4;
         group.add(label);
         this.scene.add(group);

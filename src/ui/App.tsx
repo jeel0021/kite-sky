@@ -72,7 +72,6 @@ export default function App() {
 
   return (
     <main className="menu">
-      <Backdrop />
       {screen === 'home' && (
         <section className="home">
           <div className="hero">
@@ -169,14 +168,6 @@ export default function App() {
         </section>
       )}
     </main>
-  );
-}
-
-function Backdrop() {
-  return (
-    <div className="backdrop" aria-hidden>
-      {Array.from({ length: 9 }, (_, i) => <i key={i} style={{ left: `${(i * 37 + 8) % 100}%`, top: `${(i * 23 + 6) % 60}%`, background: KITES[i].design.a, animationDelay: `${-i * 1.3}s`, scale: `${0.5 + (i % 3) * 0.3}` }} />)}
-    </div>
   );
 }
 
