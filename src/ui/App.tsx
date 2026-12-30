@@ -6,7 +6,7 @@ import { designOf, levelsOf, loadSave, storeSave, type Save } from '@/game/save'
 import { paintKite } from '@/game/textures';
 import { artOf } from '@/game/kites';
 import { fromServer, wallet, type Wallet } from '@/game/wallet';
-import { initAudio, setLevels } from '@/game/audio';
+import { initAudio, setLevels, setTheme } from '@/game/audio';
 import { fullOnPhone, toggleFull, useBars } from './screen';
 import Game, { type Result } from './Game';
 
@@ -55,6 +55,7 @@ export default function App() {
   const start = (m: Mode) => {
     runId.current = undefined;
     if (m.kind === 'festival' || m.kind === 'challenge') void wallet(secret, 'start', { terrace: m.terrace }).then((w) => { runId.current = w?.run; });
+    setTheme(TERRACES[m.terrace].sky === 'night'); // first, so that only the right music is fetched
     initAudio(levelsOf(save));
     fullOnPhone();
     setRun((n) => n + 1);

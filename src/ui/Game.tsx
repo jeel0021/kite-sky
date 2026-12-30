@@ -67,7 +67,6 @@ export default function Game({ mode, save, t, onFinish, onExit, onAgain, onNext 
     setTheme(terrace.sky === 'night');
     // Follows the canvas itself: phones turn, and browser bars come and go, without always telling the window in time.
     const room = new ResizeObserver(() => scene.resize()); room.observe(canvas.current!);
-    void loadMemes(save.lang); // after the game itself: it never waits for a joke
     const roof = () => { const s = SPOTS[1 + Math.floor(Math.random() * (SPOTS.length - 1))]; return { x: s.x, y: s.y + 1.6, z: s.z }; };
     /** Let a voice comment on what happened. Returns its caption, or nothing when it stays quiet. */
     const say = (on: Moment, at = roof(), only?: number) => {
@@ -214,6 +213,7 @@ export default function Game({ mode, save, t, onFinish, onExit, onAgain, onNext 
       last = performance.now();
       frame = requestAnimationFrame(loop);
       setLoading(null);
+      void loadMemes(props.current.save.lang); // only now: the game itself never waits for a joke
     })().catch((e) => { console.error(e); if (!gone) setNoGl(true); });
     return () => { gone = true; cancelAnimationFrame(frame); room.disconnect(); clearTimeout(hold.current); quiet(); session?.close(); scene.dispose(); };
   }, [mode, terrace, school, buzz]);

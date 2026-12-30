@@ -139,7 +139,7 @@ export class Scene {
       this.nose.renderOrder = 4;
       this.scene.add(this.sparks, this.nose, this.camera);
       this.resize();
-      await settled();
+      await settled(5000);
     });
   }
 
@@ -147,7 +147,7 @@ export class Scene {
   warm(v: View, me: string, progress: (part: number) => void) {
     return this.work(async () => {
       this.arrange(v, me, 0);
-      await settled(); if (this.disposed) return;
+      await settled(1500); if (this.disposed) return; // a kite has its painted paper until its picture comes
       let since = performance.now();
       for (const t of this.textures()) if (t.image) {
         this.renderer.initTexture(t);
@@ -156,7 +156,7 @@ export class Scene {
       progress(0.86);
       this.sky.lightFromSky();
       await rest(); if (this.disposed) return;
-      await this.renderer.compileAsync(this.scene, this.camera); if (this.disposed) return;
+      await Promise.race([this.renderer.compileAsync(this.scene, this.camera), new Promise((r) => setTimeout(r, 8000))]); if (this.disposed) return;
       progress(0.95);
       this.draw(); // also draws the shadows, once
       await rest(); if (this.disposed) return;

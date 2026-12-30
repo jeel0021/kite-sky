@@ -8,10 +8,16 @@ export const tileSize = (name: MaterialName) => tiles[name] as [number, number];
 
 /** Everything a terrace downloads goes through here, so the game knows when it has all arrived. */
 export const loads = new THREE.LoadingManager();
-let busy = false, waiting: (() => void)[] = [];
-loads.onStart = () => { busy = true; };
-loads.onLoad = () => { busy = false; waiting.forEach((f) => f()); waiting = []; };
-export const settled = () => (busy ? new Promise<void>((r) => { waiting.push(r); setTimeout(r, 25_000); }) : Promise.resolve());
+let busy = false, moved = 0;
+const move = (now: boolean) => { busy = now; moved = performance.now(); };
+loads.onStart = () => move(true);
+loads.onLoad = () => move(false);
+for (const step of ['itemStart', 'itemEnd'] as const) { const does = loads[step]; loads[step] = (url) => { moved = performance.now(); does(url); }; }
+/** Waits until everything is here, or until nothing at all has arrived for `patience` ms: one lost picture must not keep the game shut. */
+export async function settled(patience: number) {
+  const from = performance.now();
+  while (busy && performance.now() - Math.max(moved, from) < patience) await new Promise((r) => setTimeout(r, 30));
+}
 
 // Pictures are decoded away from the main thread, already turned the way the graphics card wants them.
 const loader = new THREE.ImageBitmapLoader(loads).setOptions({ imageOrientation: 'flipY', premultiplyAlpha: 'none', colorSpaceConversion: 'none' });

@@ -75,7 +75,7 @@ async function startTune() {
   } catch { loops.delete(name); if (playing === name) playing = ''; }
 }
 async function sound(url: string) {
-  const r = await fetch(url);
+  const r = await fetch(url, { priority: 'low' });
   if (!r.ok) throw new Error(`${r.status} ${url}`);
   return ctx!.decodeAudioData(await r.arrayBuffer());
 }
