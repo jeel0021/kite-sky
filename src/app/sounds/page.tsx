@@ -30,7 +30,7 @@ export default function Sounds() {
     <main className="menu"><section className="panel sounds">
       <audio ref={player} onEnded={next} onError={next} />
       <a className="button" href="/">‹ Manjha Sky</a>
-      <h2>All sounds</h2>
+      <h1>All sounds</h1>
       <p>Tap a line to hear it. The name under each line is its file.</p>
       {groups.map(([title, items]) => (
         <div key={title}>

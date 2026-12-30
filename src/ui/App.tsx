@@ -104,7 +104,7 @@ export default function App() {
             <h1>Manjha<br />Sky</h1>
             <p>{t('tagline')}</p>
             <input value={save.name} maxLength={12} placeholder={t('name')} aria-label={t('name')} onChange={(e) => update({ name: e.target.value })} />
-            <p className="small">{t('help')}</p>
+            <p className="small">{t('help')} <a href={{ en: '/how-to-play', hi: '/hi', gu: '/gu' }[save.lang]}>{t('guide')}</a></p>
             {bars === 'home' && <p className="small">{t('addHome')}</p>}
           </div>
           <nav>

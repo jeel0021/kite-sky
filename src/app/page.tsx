@@ -1,5 +1,5 @@
-'use client';
-import dynamic from 'next/dynamic';
+import Start from '@/ui/Start';
+import { ABOUT, TITLE, gameData, ld, meta, siteData } from './site';
 
-const App = dynamic(() => import('@/ui/App'), { ssr: false }); // the game needs the browser
-export default function Page() { return <App />; }
+export const metadata = meta('/', TITLE, ABOUT);
+export default function Page() { return <><script type="application/ld+json" dangerouslySetInnerHTML={ld([gameData, siteData])} /><Start /></>; }

@@ -1,1 +1,44 @@
-{ "name": "Manjha Sky", "short_name": "Manjha Sky", "start_url": "/", "display": "fullscreen", "orientation": "landscape", "background_color": "#2a1650", "theme_color": "#2a1650", "icons": [{ "src": "/icon.webp", "sizes": "512x512", "type": "image/webp" }] }
+{
+  "name": "Manjha Sky: kite fighting",
+  "short_name": "Manjha Sky",
+  "start_url": "/",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "background_color": "#2a1650",
+  "theme_color": "#2a1650",
+  "icons": [
+    {
+      "src": "/icon.webp",
+      "sizes": "512x512",
+      "type": "image/webp"
+    }
+  ],
+  "id": "/",
+  "description": "A free 3D Indian kite fighting game. Fly from your rooftop, cross lines, cut kites.",
+  "lang": "en",
+  "dir": "ltr",
+  "categories": [
+    "games",
+    "entertainment"
+  ],
+  "scope": "/",
+  "shortcuts": [
+    {
+      "name": "How to play",
+      "url": "/how-to-play"
+    },
+    {
+      "name": "All sounds",
+      "url": "/sounds"
+    }
+  ],
+  "screenshots": [
+    {
+      "src": "/og.webp",
+      "sizes": "1200x630",
+      "type": "image/webp",
+      "form_factor": "wide",
+      "label": "Fly from your own rooftop"
+    }
+  ]
+}

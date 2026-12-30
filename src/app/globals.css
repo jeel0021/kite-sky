@@ -127,3 +127,5 @@ button.round.tug { width: 122px; height: 122px; border-color: var(--gold); font-
 @media (prefers-reduced-motion: reduce) { *, *::before { animation: none !important; } }
 .sounds { display: flex; flex-direction: column; gap: 14px; align-items: stretch; } .sounds > a { align-self: flex-start; } .sounds h3 { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin: 10px 0 8px; } .sounds h3 button { font-size: 14px; padding: 6px 12px; }
 .lines { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(240px, 100%), 1fr)); gap: 8px; } .lines button { text-align: left; min-height: 56px; } .lines small { display: block; font-weight: 400; opacity: .75; }
+.guide { display: flex; flex-direction: column; gap: 14px; align-items: flex-start; font-size: 17px; } .guide h1 { font-size: clamp(30px, 5vw, 48px); line-height: 1.12; } .guide h3 { margin-top: 10px; } .guide ul { padding-left: 20px; } .guide li { margin: 5px 0; } .guide a:not(.button), .hero p a { color: var(--gold); }
+.sounds h1 { font-size: 32px; margin: 0; }

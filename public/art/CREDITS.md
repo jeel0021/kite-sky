@@ -27,3 +27,4 @@ The 3D models in `public/models/` are video-go components, exported and compress
 - `clouds-2.webp`: original isolated wispy cloud generated with OpenAI image generation; alpha-cleaned and WebP encoded with sharp.
 - `clouds-3.webp`: original isolated cumulus cloud generated with OpenAI image generation; alpha-cleaned and WebP encoded with sharp.
 - `birds.webp`: original four-pose black kite sheet generated with OpenAI image generation; split, alpha-cleaned and WebP encoded with sharp.
+- `/og.webp` (link preview): the menu picture with the game title, drawn in the browser.
