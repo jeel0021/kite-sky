@@ -21,8 +21,8 @@ export type Ev =
   | { type: 'loot'; by: string; byName: string; owner: string; cutter: string; at: Vec };
 /** Two lines sawing at each other, and where on the line of `a`. */
 export type Contact = Vec & { a: string; b: string };
-/** Sideways push, strength (1 is about 5 m/s), how fast the strength is changing, and the rough air just above the roofs. */
-export type Wind = { x: number; s: number; g?: number; r?: number };
+/** Sideways push, and strength (1 is about 5 m/s). */
+export type Wind = { x: number; s: number };
 export type World = {
   terrace: Terrace; seed: number; t: number; flyers: Map<string, Flyer>; loose: Loose[];
   events: Ev[]; contacts: Contact[]; nextLoose: number; rand: () => number;
@@ -42,16 +42,11 @@ export function mulberry(seed: number) {
   };
 }
 
-/** Wind strength alone. Windy terraces also have lulls, when the air almost stops. */
-function strength(p: number, t: number, base: number) {
-  const gust = Math.max(0, Math.sin(t * 0.37 + p) * Math.sin(t * 0.13 + p * 2.1));
-  const lull = Math.max(0, 2.4 * (base - 0.95)) * Math.max(0, Math.sin(t * 0.17 + p * 1.3) * Math.sin(t * 0.29 + p)) ** 2;
-  return base * (0.85 + 0.15 * Math.sin(t * 0.21 + p) + gust * 0.55) * (1 - Math.min(base > 1.4 ? 0.35 : 0.7, lull));
-}
-/** Same seed and time give the same wind, so a challenge link replays the same sky. */
+/** Same seed and time give the same wind, so a challenge link replays the same sky. It only ever changes slowly. */
 export function windAt(seed: number, t: number, base: number): Wind {
-  const p = (seed % 1000) / 37, s = strength(p, t, base);
-  return { x: Math.sin(t * 0.09 + p) * 0.7 + Math.sin(t * 0.23 + p * 3) * 0.3, s, g: s - strength(p, t - 0.8, base), r: base > 0.94 ? Math.sin(t * 2.1 + p) + 0.6 * Math.sin(t * 3.7 + p * 2) : 0 };
+  const p = (seed % 1000) / 37;
+  const gust = Math.max(0, Math.sin(t * 0.37 + p) * Math.sin(t * 0.13 + p * 2.1));
+  return { x: Math.sin(t * 0.09 + p) * 0.7 + Math.sin(t * 0.23 + p * 3) * 0.3, s: base * (0.85 + 0.15 * Math.sin(t * 0.21 + p) + gust * 0.55) };
 }
 
 export function createWorld(terrace: Terrace, seed: number): World {
@@ -159,23 +154,19 @@ export function fly(f: Flyer, ground: Wind, dt: number) {
     f.vel += (9.5 * kite.speed * (f.len <= MIN_LEN && wind.s < 0.5 ? 0.35 : 1) - f.vel) * Math.min(1, dt * 4);
     if (f.len > MIN_LEN) { f.len = Math.max(MIN_LEN, f.len - 2.2 * dt); f.slide = Math.max(f.slide, 4.5); }
   }
-  // A loose line lets the kite turn; a tight one bends the bow and keeps it straight.
-  if (f.sinceTug > 0.3 && !f.pull) f.heading += f.spin * kite.spin * (0.5 + 0.28 * wind.s) * Math.exp(-1.2 * Math.max(0, f.tension - 0.3)) * (f.dheel ? 0.6 : 1) * dt;
-  f.vel += 30 * Math.max(0, Math.min(1.2, f.tension) - 0.35 - 0.55 * f.power) * dt; // a loaded kite runs wherever its nose points, up or down
+  // A loose line lets the kite turn; a tight one keeps it straight.
+  if (f.sinceTug > 0.3 && !f.pull) f.heading += f.spin * kite.spin * (0.5 + 0.28 * wind.s) * (f.dheel ? 0.35 : 1) * dt;
   f.vel *= Math.exp(-dt * 2.6);
   const lift = 0.62 + 0.14 * wind.s * kite.lift; // the angle this wind can hold the kite at
   let du = Math.sin(f.heading) * f.vel + wind.x * 1.8;
   let dv = Math.cos(f.heading) * f.vel + (lift - f.el) * 2.4 * wind.s * kite.lift;
   // Air, from the wind or from being pulled through it, carries the weight. Too little and the kite sinks, a heavy one first.
-  const carry = Math.min(1, (wind.s + 0.05 * f.vel) / (0.5 * kite.weight)), over = clamp((f.el - 1.05) / 0.15, 0, 1);
+  const carry = Math.min(1, (wind.s + 0.05 * f.vel) / (0.35 * kite.weight)), over = clamp((f.el - 1.05) / 0.15, 0, 1);
   dv -= 4 * kite.weight * (1 - carry * carry);
-  dv += (9 * (ground.g ?? 0)) / kite.weight; // a gust throws it up, a lull drops it, and a light one feels both more
-  dv -= 9 * over; // straight overhead the wind only slides along the paper
-  const low = Math.max(0, 1 - (Math.sin(f.el) * f.len) / 20);
-  du += 0.8 * wind.s * low * (ground.r ?? 0);
+  dv -= 4 * over; // straight overhead the wind only slides along the paper
   if (f.dheel) {
     if (f.len < MAX_LEN) {
-      const out = Math.min(MAX_LEN - f.len, 8.5 * Math.max(0, wind.s - 0.2 * kite.weight) * dt); // no wind, nothing to take the line
+      const out = Math.min(MAX_LEN - f.len, 8.5 * Math.max(0, wind.s - 0.1 * kite.weight) * dt); // no wind, nothing to take the line
       f.len += out;
       f.slide = Math.max(f.slide, 7.5 * wind.s);
     }

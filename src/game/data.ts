@@ -5,7 +5,7 @@ export type Sticker = '' | 'star' | 'heart' | 'lotus' | 'bird' | 'bolt' | 'eye';
 export const STICKERS: Sticker[] = ['', 'star', 'heart', 'lotus', 'bird', 'bolt', 'eye'];
 export type Design = { a: string; b: string; pattern: Pattern; text: string; sticker?: Sticker; photo?: string };
 
-export type Kite = { id: string; name: string; price: number; speed: number; lift: number; spin: number; size: number; /** 1 is ordinary. Light kites float in weak wind and jump in gusts; heavy ones need wind but stay calm in it. */ weight: number; design: Design };
+export type Kite = { id: string; name: string; price: number; speed: number; lift: number; spin: number; size: number; /** 1 is ordinary. Light kites float in weak wind, heavy ones need more of it. */ weight: number; design: Design };
 const d = (a: string, b: string, pattern: Pattern): Design => ({ a, b, pattern, text: '' });
 const k = (id: string, name: string, price: number, speed: number, lift: number, spin: number, size: number, weight: number, design: Design): Kite => ({ id, name, price, speed, lift, spin, size, weight, design });
 export const KITES: Kite[] = [
