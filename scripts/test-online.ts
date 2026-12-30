@@ -4,7 +4,11 @@ import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { WebSocket, WebSocketServer } from 'ws';
 import { createHub, MAX_PLAYERS } from '../src/server/hub';
-import { shared } from '../src/server/store';
+import { redisAddress, shared } from '../src/server/store';
+
+assert.equal(redisAddress({ STORAGE_REDIS_URL: 'redis://a:1' }), 'redis://a:1', 'any prefix works');
+assert.equal(redisAddress({ KV_REST_API_URL: 'https://x.upstash.io', KV_REST_API_TOKEN: 't' }), 'rediss://default:t@x.upstash.io:6379');
+assert.equal(redisAddress({ DATABASE_URL: 'postgres://a' }), undefined);
 
 const { store } = shared();
 const backend = store.shared ? 'Redis' : 'memory';

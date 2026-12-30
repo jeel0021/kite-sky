@@ -133,9 +133,18 @@ function redisStore(url: string): Store {
   };
 }
 
+/** Vercel names these after the store and its prefix (KV_URL, STORAGE_REDIS_URL ...), so go by what they hold. */
+export function redisAddress(env: Record<string, string | undefined>) {
+  const direct = env.REDIS_URL || env.KV_URL || Object.keys(env).sort().map((k) => env[k]).find((v) => /^rediss?:\/\//.test(v ?? ''));
+  if (direct) return direct;
+  // Upstash can also give only a web address and a token. The same pair opens its ordinary port.
+  const key = Object.keys(env).sort().find((k) => /(KV|REDIS)_REST(_API)?_URL$/.test(k)), token = key && env[key.replace(/URL$/, 'TOKEN')];
+  return key && token ? `rediss://default:${encodeURIComponent(token)}@${new URL(env[key]!).hostname}:6379` : undefined;
+}
+
 const g = globalThis as { __manjha?: { store: Store; instance: string } };
 export function shared() {
-  const url = process.env.REDIS_URL || process.env.KV_URL;
+  const url = redisAddress(process.env);
   if (!url && !g.__manjha) console.warn('Manjha Sky: REDIS_URL or KV_URL is not set. Scores and coins are NOT saved, and players on different server instances cannot meet.');
   return (g.__manjha ??= { store: url ? redisStore(url) : memoryStore(), instance: randomUUID().slice(0, 8) });
 }
