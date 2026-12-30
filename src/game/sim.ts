@@ -61,8 +61,8 @@ export function loadWorld(terrace: Terrace, s: ReturnType<typeof saveWorld>): Wo
   return w;
 }
 
-/** Every flyer has a roof of their own. Rows further out are lower, so nobody stands in the way. */
-export const SPOTS: Vec[] = ([[0, 0], [10.5, 1], [-10.5, 1], [21, 0], [-21, 0], [0, 2], [31.5, 1], [-31.5, 1], [21, 2], [-21, 2]] as const)
+/** Every flyer has a roof of their own. Rows further out are lower, so nobody stands in the way, and none is behind a corner pillar of ours. */
+export const SPOTS: Vec[] = ([[0, 0], [8.6, 1], [-8.6, 1], [21, 0], [-21, 0], [0, 2], [31.5, 1], [-31.5, 1], [25, 2], [-25, 2]] as const)
   .map(([x, row]) => ({ x, y: 0 - 1.3 * row, z: 0 - 15 * row }));
 const freeSpot = (w: World) => SPOTS.find((s) => ![...w.flyers.values()].some((f) => f.x === s.x && f.z === s.z)) ?? SPOTS[0];
 

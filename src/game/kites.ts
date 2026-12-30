@@ -92,7 +92,7 @@ export class KiteFactory {
   }
 
   /** Kites of other families all over town: one draw call, each on its own small path. */
-  crowd(count: number, rand: () => number, colours: string[]) {
+  crowd(count: number, rand: () => number, colours: string[], homes: { at: THREE.Vector3; phase: number }[] = []) {
     const g = new THREE.PlaneGeometry(1.5, 1.5, 1, 1).rotateZ(Math.PI / 4), mesh = new THREE.InstancedMesh(g, new THREE.ShaderMaterial({
       side: THREE.DoubleSide,
       uniforms: { ...this.shared },
@@ -110,8 +110,9 @@ export class KiteFactory {
     for (let i = 0; i < count; i++) {
       const a = (rand() - 0.5) * 2.6, d = 90 + rand() * 300;
       m.makeTranslation(Math.sin(a) * d, 12 + rand() * d * 0.45, -Math.cos(a) * d);
+      if (homes[i]) m.makeScale(0.62, 0.62, 0.62).setPosition(homes[i].at); // these belong to a neighbour we can see
       mesh.setMatrixAt(i, m); mesh.setColorAt(i, col.set(colours[Math.floor(rand() * colours.length)]));
-      phase[i] = rand();
+      phase[i] = homes[i]?.phase ?? rand();
     }
     g.setAttribute('phase', new THREE.InstancedBufferAttribute(phase, 1));
     mesh.frustumCulled = false;

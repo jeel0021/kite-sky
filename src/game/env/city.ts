@@ -232,11 +232,12 @@ export function buildCity(t: Terrace, tier: Tier) {
   }
 
   // ---- A roof for every flyer, with ordinary houses between them ----
-  const isSpot = (x: number, z: number) => SPOTS.some((s) => Math.abs(s.x - x) < 1 && Math.abs(s.z - z) < 1);
+  // A flyer's roof stands under the flyer, not on the grid.
+  const spotAt = (x: number, z: number) => SPOTS.find((s) => Math.abs(s.x - x) < 4.5 && Math.abs(s.z - z) < 1);
   for (let row = 0; row < 3; row++) for (let i = -5; i <= 5; i++) {
-    const x = i * 10.5, z = -15 * row;
+    const z = -15 * row, spot = spotAt(i * 10.5, z), x = spot?.x ?? i * 10.5;
     if (i === 0 && row === 0) continue; // ours, below
-    const mine = isSpot(x, z), w = mine ? 9.4 : range(8.4, 10), d = mine ? 10.8 : range(9.5, 12);
+    const mine = !!spot, w = mine ? 9.4 : range(8.4, 10), d = mine ? 10.8 : range(9.5, 12);
     const top = mine ? -1.3 * row : range(-6.4, -3.1) - row * 0.6;
     if (mine) {
       const s = house(x, z, w, d, top, 'near', true, true);
@@ -244,7 +245,12 @@ export function buildCity(t: Terrace, tier: Tier) {
       prop(pick<PropName>(['matka', 'marigold_pot', 'tulsi_pot']), { x: x + 3.6, y: top + 0.07, z: z + range(-3, 3), size: 1.2 });
       if (rand() < 0.6) tank(near, x + (rand() < 0.5 ? -3.2 : 3.2), top + 0.07, z - 3.4);
       for (let k = 0; k < 2; k++) person(x + (k ? -1 : 1) * range(1.4, 3.2), top + 0.07, z + range(-1, 3));
-    } else house(x, z, w, d, top, 'near');
+    } else {
+      // Ordinary houses give way to a flyer's roof beside them.
+      let left = x - w / 2, right = x + w / 2;
+      for (const s of SPOTS) if (Math.abs(s.z - z) < 1) { if (s.x < x) left = Math.max(left, s.x + 4.85); else right = Math.min(right, s.x - 4.85); }
+      house((left + right) / 2, z, right - left, d, top, 'near');
+    }
   }
 
   // ---- The rest of the town ----
@@ -347,7 +353,8 @@ export function buildCity(t: Terrace, tier: Tier) {
   prop('matka', { x: -2.7, y: 0.06, z: -4.05, size: 1.25 }); prop('matka', { x: -2.25, y: 0.06, z: -4.15, turn: 2, size: 1 }); prop('stool', { x: 1.5, y: 0.06, z: -3.6, turn: 0.4 });
   prop('marigold_pot', { x: 4.2, y: 0.06, z: -4.1, size: 1.15 }); prop('tulsi_pot', { x: -4.2, y: 0.06, z: -3.9, size: 1.2 }); prop('marigold_pot', { x: 4.2, y: 0.06, z: -1.6 }); prop('lota', { x: 1.2, y: 0.95, z: F, size: 1 });
   if (dim) for (let x = -4; x <= 4; x += 0.8) { prop('diya_unlit', { x, y: 0.95, z: F, turn: rand() * 7, size: 1.2 }); near.shape('glow', '#ffc25c', new THREE.SphereGeometry(0.028, 6, 5).scale(0.8, 1.6, 0.8), x, 1.03, F); lamps.push(new THREE.Vector3(x, 1.05, F)); }
-  people.unshift({ x: -2.9, y: 0.06, z: -2.7, who: t.id % 8, tall: 1.7, phase: 0.2 }, { x: 3.35, y: 0.06, z: -2.4, who: (t.id + 3) % 8, tall: 1.66, flip: true, phase: 0.5 });
+  // Friends on our own roof stand at the sides, never in front of a rival.
+  people.unshift({ x: -4.05, y: 0.06, z: -1.75, who: t.id % 8, tall: 1.7, phase: 0.2 }, { x: 4.0, y: 0.06, z: -1.7, who: (t.id + 3) % 8, tall: 1.66, flip: true, phase: 0.5 });
   if (night) for (let i = 0; i < 40; i++) lamps.push(new THREE.Vector3(range(-60, 60), range(-7, -2), range(-20, -110)));
 
   /** Spare kites leaning on the wall: painted by the kite factory, not part of the merged town. */
