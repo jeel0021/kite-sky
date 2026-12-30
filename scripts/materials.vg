@@ -9,9 +9,17 @@ materials
   roof_terracotta terracotta
     layers
       soil amount 0.25 patch 0.4
+  carved_sandstone sandstone
+    layers
+      soil amount 0.12 patch 0.6
+  rusty_sheet galvanized
+    layers
+      rusty_iron amount 0.45 patch 0.25
 
 # video-go wants a whole scene; only the materials above are used.
 camera position 0 2 6  look_at 0 0 0
 objects
   box size 1 1 1 position 0 0.5 0 material old_plaster
   box size 1 1 1 position 2 0.5 0 material roof_terracotta
+  box size 1 1 1 position 4 0.5 0 material carved_sandstone
+  box size 1 1 1 position 6 0.5 0 material rusty_sheet

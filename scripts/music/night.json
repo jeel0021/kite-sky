@@ -1,0 +1,3 @@
+{"version":2,"title":"night","composition":{"width":64,"height":64,"fps":10,"duration":56},
+"audio":[{"role":"music","fade_in":0.3,"fade_out":1.5,"music":{"theme":"garba","seed":77,"tempo":104}}],
+"output":{"path":"night.mp4","format":"mp4","codec":"h264"},"layers":[{"type":"shape","shape":"ellipse","width":"10%","position":["50%","50%"],"color":"#111111"}]}
