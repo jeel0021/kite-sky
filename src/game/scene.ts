@@ -4,6 +4,9 @@ import type { Sky, Terrace } from './data';
 import { manjhaById, kiteById, type Design } from './data';
 import { HAND_Y, mulberry, type KiteView, type View } from './sim';
 import { paintKite } from './textures';
+import { buildCity, GROUND } from './env/city';
+import { loadTexture, makeMaterials, type MaterialName } from './env/materials';
+import { placeProps } from './env/props';
 
 const SKIES: Record<Sky, { top: string; low: string; sun: string; sunPos: [number, number, number]; light: number; ambient: number; fog: string }> = {
   dawn: { top: '#5b7fd1', low: '#ffc9a3', sun: '#ffd2a0', sunPos: [-0.7, 0.18, -0.7], light: 1.6, ambient: 1.2, fog: '#e8b9a8' },
@@ -15,18 +18,6 @@ const SKIES: Record<Sky, { top: string; low: string; sun: string; sunPos: [numbe
 
 type KiteObj = { group: THREE.Group; face: THREE.Mesh; line: THREE.Line; tail: THREE.Line; key: string; pos: THREE.Vector3; heading: number; seen: boolean; trail: THREE.Vector3[] };
 type Person = { group: THREE.Group; label: THREE.Sprite; seen: boolean };
-
-/** Painted art from public/art. Each surface keeps its drawn look until (and unless) the picture loads. */
-const loader = new THREE.TextureLoader();
-function art(name: string, apply: (t: THREE.Texture) => void, repeat?: [number, number]) {
-  loader.load(`/art/${name}.webp`, (t) => {
-    t.colorSpace = THREE.SRGBColorSpace;
-    t.anisotropy = 4;
-    if (repeat) { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(...repeat); }
-    apply(t);
-  });
-}
-const paint = (m: THREE.MeshLambertMaterial | THREE.SpriteMaterial, color = '#ffffff') => (t: THREE.Texture) => { m.map = t; m.color.set(color); m.needsUpdate = true; };
 
 const mat = (color: string, extra: THREE.MeshLambertMaterialParameters = {}) => new THREE.MeshLambertMaterial({ color, ...extra });
 const box = (w: number, h: number, d: number, m: THREE.Material, x = 0, y = 0, z = 0) => {
@@ -59,21 +50,6 @@ function textSprite(text: string, scale = 1) {
   const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: false, transparent: true }));
   s.scale.set(4 * scale, scale, 1);
   return s;
-}
-
-function facade(wall: string, night: boolean, rand: () => number) {
-  const c = document.createElement('canvas');
-  c.width = c.height = 128;
-  const g = c.getContext('2d')!;
-  g.fillStyle = wall; g.fillRect(0, 0, 128, 128);
-  for (let x = 0; x < 4; x++) for (let y = 0; y < 4; y++) {
-    g.fillStyle = '#ffffffaa'; g.fillRect(x * 32 + 7, y * 32 + 6, 18, 22);
-    g.fillStyle = night && rand() < 0.45 ? '#ffd36b' : rand() < 0.5 ? '#2c4a63' : '#3d2b24';
-    g.fillRect(x * 32 + 9, y * 32 + 8, 14, 18);
-  }
-  const t = new THREE.CanvasTexture(c);
-  t.colorSpace = THREE.SRGBColorSpace;
-  return t;
 }
 
 function makePerson(shirt: string) {
@@ -109,6 +85,7 @@ export class Scene {
   private textures = new Map<string, THREE.CanvasTexture>();
   private marker = new THREE.Mesh(new THREE.ConeGeometry(0.42, 0.95, 3), new THREE.MeshBasicMaterial({ color: '#ffffff', depthTest: false, transparent: true, opacity: 0.9 }));
   private time = 0;
+  private disposed = false;
   private clouds: THREE.SpriteMaterial[] = [];
 
   constructor(private canvas: HTMLCanvasElement, private terrace: Terrace) {
@@ -171,7 +148,7 @@ export class Scene {
         s.position.set((rand() - 0.5) * 900, 80 + rand() * 220, -350 - rand() * 250);
         s.scale.set(140 + rand() * 120, 60 + rand() * 40, 1);
         this.scene.add(s);
-        if (i === 0) art('clouds', (t) => this.clouds.forEach((m) => paint(m)(t)));
+        if (i === 0) loadTexture('clouds', (t) => this.clouds.forEach((m) => { m.map = t; m.needsUpdate = true; }));
         this.clouds.push(s.material);
       }
     }
@@ -181,58 +158,25 @@ export class Scene {
       new THREE.CylinderGeometry(420, 420, 165, 64, 1, true),
       new THREE.MeshBasicMaterial({ side: THREE.BackSide, transparent: true, alphaTest: 0.02, depthWrite: false, fog: false }),
     );
-    skyline.position.y = -16 + 165 / 2;
+    skyline.position.y = GROUND + 165 / 2;
     skyline.visible = false;
     this.scene.add(skyline);
-    art(`skyline-${t.sky}`, (tex) => {
+    loadTexture(`skyline-${t.sky}`, (tex) => {
       tex.wrapS = THREE.MirroredRepeatWrapping; tex.repeat.set(4, 1);
       skyline.material.map = tex; skyline.material.needsUpdate = true; skyline.visible = true;
     });
 
-    // Streets far below and the city of rooftops around.
-    const ground = new THREE.Mesh(new THREE.PlaneGeometry(2000, 2000), mat('#8c7866'));
-    ground.rotation.x = -Math.PI / 2; ground.position.y = -16;
-    this.scene.add(ground);
-    const walls = t.walls.map((w) => mat('#ffffff', { map: facade(w, night, rand), emissive: night ? '#332200' : '#000000' }));
-    if (!night) walls.forEach((m, i) => art(`facade-${(i % 4) + 1}`, paint(m, new THREE.Color(t.walls[i]).lerp(new THREE.Color('#ffffff'), 0.65).getStyle())));
-    const roofs = t.walls.map((w) => mat(new THREE.Color(w).multiplyScalar(0.8).getStyle()));
-    const tank = mat('#22252b'), dome = mat('#f3e9d2'), wood = mat('#6b4a2f');
-    for (let i = 0; i < 260; i++) {
-      const w = 6 + rand() * 9, d = 6 + rand() * 9, h = 7 + rand() * 9;
-      const x = (rand() - 0.5) * 300, z = -18 - Math.pow(rand(), 1.3) * 260;
-      const k = Math.floor(rand() * walls.length);
-      const top = -16 + h;
-      this.scene.add(box(w, h, d, walls[k], x, -16 + h / 2, z), box(w + 0.4, 0.5, d + 0.4, roofs[k], x, top + 0.25, z));
-      const extra = rand();
-      if (t.water && extra < 0.35) {
-        const tk = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 1.8, 10), tank);
-        tk.position.set(x + w / 4, top + 1.4, z); this.scene.add(tk);
-      } else if (t.domes && extra > 0.82) {
-        const dm = new THREE.Mesh(new THREE.SphereGeometry(Math.min(w, d) / 3, 16, 10, 0, Math.PI * 2, 0, Math.PI / 2), dome);
-        dm.position.set(x, top + 0.5, z); this.scene.add(dm);
-      } else if (extra > 0.6) this.scene.add(box(0.12, 3, 0.12, wood, x - w / 4, top + 1.5, z), box(2.4, 0.08, 0.08, wood, x - w / 4, top + 2.6, z));
-      if (rand() < 0.12) { // distant kites of other families
-        const far = new THREE.Mesh(new THREE.PlaneGeometry(1.4, 1.4), new THREE.MeshBasicMaterial({ color: new THREE.Color().setHSL(rand(), 0.8, 0.55), side: THREE.DoubleSide }));
-        far.rotation.z = Math.PI / 4; far.position.set(x + (rand() - 0.5) * 20, 15 + rand() * 55, z - 60);
-        this.scene.add(far);
-      }
-    }
-    if (t.hills) for (let i = 0; i < 9; i++) {
-      const hill = new THREE.Mesh(new THREE.ConeGeometry(70 + rand() * 60, 50 + rand() * 70, 7), mat('#5d7a68'));
-      hill.position.set((i - 4) * 110 + rand() * 40, 0, -430 - rand() * 60);
-      this.scene.add(hill);
+    this.buildTown(light, sunDir);
+    for (let i = 0; i < 34; i++) { // distant kites of other families
+      const far = new THREE.Mesh(new THREE.PlaneGeometry(1.4, 1.4), new THREE.MeshBasicMaterial({ color: new THREE.Color().setHSL(rand(), 0.8, 0.55), side: THREE.DoubleSide }));
+      far.rotation.z = Math.PI / 4; far.position.set((rand() - 0.5) * 320, 15 + rand() * 55, -90 - rand() * 200);
+      this.scene.add(far);
     }
 
-    // Our terrace: floor, parapet with coloured posts, flag, and the line spool in hand.
-    const floor = mat('#c9795a'), wall = mat('#efe1cc'), cap = mat('#b4553d');
-    art('floor', paint(floor), [28, 3]);
-    art('plaster', paint(wall), [24, 1]);
-    this.scene.add(box(84, 16, 9, wall, 0, -8.1, 2.5), box(84, 0.2, 9, floor, 0, 0, 2.5));
-    this.scene.add(box(84, 0.85, 0.35, wall, 0, 0.45, -2), box(84, 0.14, 0.5, cap, 0, 0.95, -2));
-    for (let x = -40; x <= 40; x += 4) this.scene.add(box(0.45, 1.2, 0.45, cap, x, 0.6, -2));
+    const wood = mat('#6b4a2f');
     this.scene.add(box(0.1, 4.2, 0.1, wood));
     this.scene.children.at(-1)!.position.set(3.4, 2.1, -1.8);
-    this.flag = new THREE.Mesh(new THREE.PlaneGeometry(1.5, 0.7, 10, 1), mat('#ff7b00', { side: THREE.DoubleSide }));
+    this.flag = new THREE.Mesh(new THREE.PlaneGeometry(1.1, 0.55, 10, 1), mat('#ff7b00', { side: THREE.DoubleSide, emissive: '#a64b00' }));
     this.scene.add(this.flag);
 
     const drum = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.32, 16), mat('#e83e8c'));
@@ -257,6 +201,35 @@ export class Scene {
       bird.userData = { r: 30 + rand() * 90, h: 25 + rand() * 40, p: rand() * 7, s: 0.08 + rand() * 0.1 };
       this.birds.push(bird); this.scene.add(bird);
     }
+  }
+
+  /** Houses, terrace and props, grown from the terrace seed. Shadows are drawn once: the town never moves. */
+  private buildTown(sun: THREE.DirectionalLight, sunDir: THREE.Vector3) {
+    const t = this.terrace, alive = () => !this.disposed;
+    const city = buildCity(t);
+    const tile = makeMaterials(alive);
+    const glow = new THREE.MeshBasicMaterial({ vertexColors: true });
+    const flat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.25, metalness: 0.2 });
+    const material = (kind: MaterialName | 'glow' | 'flat') => (kind === 'glow' ? glow : kind === 'flat' ? flat : tile(kind));
+    this.scene.add(city.far.build(material, false), city.near.build(material, true));
+
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    this.renderer.shadowMap.autoUpdate = false;
+    this.renderer.shadowMap.needsUpdate = true;
+    sun.castShadow = true;
+    sun.shadow.mapSize.set(2048, 2048);
+    sun.shadow.bias = -0.0008;
+    sun.shadow.normalBias = 0.06;
+    sun.target.position.set(0, -6, -34);
+    sun.position.copy(sunDir).setY(Math.max(0.3, sunDir.y)).normalize().multiplyScalar(120).add(sun.target.position);
+    Object.assign(sun.shadow.camera, { left: -70, right: 70, top: 60, bottom: -60, near: 1, far: 260 });
+    this.scene.add(sun.target);
+    // The painted sun is mostly behind the town, so a soft fill from our side keeps the walls readable.
+    const fill = new THREE.DirectionalLight('#ffe4c4', t.sky === 'night' ? 0.25 : 1.35);
+    fill.position.set(0.35, 0.55, 1);
+    this.scene.add(fill, new THREE.AmbientLight('#ffffff', t.sky === 'night' ? 0.15 : 0.45));
+    placeProps(this.scene, city.props, alive, (p) => p.z > -75, () => (this.renderer.shadowMap.needsUpdate = true));
   }
 
   private texture(design: Design) {
@@ -422,7 +395,7 @@ export class Scene {
     for (let i = 0; i < fp.count; i++) {
       const s = (i % 11) / 10, top = i < 11 ? 0.35 : -0.35;
       const wave = Math.sin(this.time * (5 + v.flag.s * 5) - s * 6) * 0.14 * s;
-      fp.setXYZ(i, 3.4 + Math.cos(dir) * s * 1.5, 3.85 + top - s * s * Math.max(0, 1.4 - v.flag.s) * 0.8, -1.8 - Math.sin(dir) * s * 1.5 + wave);
+      fp.setXYZ(i, 3.4 + Math.cos(dir) * s * 1.1, 3.85 + top - s * s * Math.max(0, 1.4 - v.flag.s) * 0.8, -1.8 - Math.sin(dir) * s * 1.5 + wave);
     }
     fp.needsUpdate = true;
     this.flag.geometry.computeVertexNormals();
@@ -437,6 +410,12 @@ export class Scene {
   }
 
   dispose() {
+    this.disposed = true;
+    this.scene.traverse((o) => {
+      const m = (o as THREE.Mesh).material as THREE.MeshStandardMaterial | undefined;
+      m?.map?.dispose(); m?.normalMap?.dispose(); m?.roughnessMap?.dispose();
+      (o as THREE.InstancedMesh).isInstancedMesh && (o as THREE.InstancedMesh).dispose();
+    });
     for (const c of [...this.scene.children]) this.drop(c);
     this.textures.forEach((t) => t.dispose());
     this.renderer.dispose();

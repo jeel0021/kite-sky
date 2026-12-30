@@ -39,7 +39,14 @@ want. Hold **DHEEL** (S, D, or right click) to let line out. Cross another line 
 | `src/game/sim.ts` | The whole game rules. No DOM. Runs in the browser and on the server |
 | `src/game/data.ts` | Kites, manjha, terraces |
 | `src/game/scene.ts` | three.js world |
+| `src/game/env/` | The procedural town: streets, houses, terrace, hills, seeded per terrace |
+| `public/models/` | Compressed 3D models baked with video-go |
 | `src/game/session.ts` | Solo and online play behind one interface |
 | `src/server/` | Online terraces (`hub.ts`) and shared state (`store.ts`) |
 | `src/ui/` | Menus and HUD |
 | `public/art/` | All pictures, WebP |
+
+## Environment art
+
+Materials and models come from [video-go](https://github.com/kumar-047/video-go). Rebuild them with
+`node scripts/bake-environment.mjs`; the recipe is in that file and `scripts/materials.vg`.
