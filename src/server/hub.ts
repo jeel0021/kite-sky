@@ -9,7 +9,8 @@ import type { Store } from './store';
 export const MAX_PLAYERS = 10;
 const TICK = 30, STALE = 8000;
 
-type Member = { profile: Profile; pid: string; inst: string; seen: number };
+/** `since` tells an old socket from the one that replaced it, also when they are on different instances. */
+type Member = { profile: Profile; pid: string; inst: string; seen: number; since: number };
 type Client = { id: string; member: Member; heard: number };
 type Room = {
   key: string; terrace: number; clients: Map<WebSocket, Client>; world?: World; remote: boolean;
@@ -18,6 +19,9 @@ type Room = {
 
 export function createHub(store: Store, instance: string) {
   const rooms = new Map<string, Promise<Room>>();
+
+  /** With a database, players can only fly what they have bought. */
+  const owned = async (pid: string, item: string) => (!store.shared || (await store.wallet(pid)).items.includes(item) ? item : '');
 
   const deliver = (room: Room, message: string) => {
     for (const ws of room.clients.keys()) if (ws.readyState === 1 && ws.bufferedAmount < 256_000) ws.send(message);
@@ -56,7 +60,8 @@ export function createHub(store: Store, instance: string) {
       if (f && !f.bot) {
         void store.members(room.key).then((all) => {
           const raw = all[e.by];
-          if (raw) return store.addScore((JSON.parse(raw) as Member).pid, f.name, room.terrace, e.type === 'cut' ? 100 : 40);
+          const points = e.type === 'cut' ? 100 : 40;
+          if (raw) { const { pid } = JSON.parse(raw) as Member; return Promise.all([store.addScore(pid, f.name, room.terrace, points), store.pay(pid, points / 5)]); }
         }).catch(console.error);
       }
     }
@@ -75,7 +80,8 @@ export function createHub(store: Store, instance: string) {
       for (const [ws, c] of room.clients) {
         if (Date.now() - c.heard > STALE) { ws.terminate(); continue; }
         c.member.seen = Date.now();
-        await store.setMember(room.key, c.id, JSON.stringify(c.member));
+        const kept = (await store.members(room.key))[c.id];
+        if (!kept || (JSON.parse(kept) as Member).since <= c.member.since) await store.setMember(room.key, c.id, JSON.stringify(c.member));
       }
       if (room.closed) return;
       if (await store.lead(room.key, instance)) {
@@ -116,6 +122,7 @@ export function createHub(store: Store, instance: string) {
   async function shut(room: Room) {
     room.closed = true;
     room.timers.forEach(clearInterval);
+    if (room.world) await store.setCheckpoint(room.key, JSON.stringify(saveWorld(room.world))).catch(console.error); // someone may be on their way back
     room.off.forEach((f) => f());
     rooms.delete(room.key);
     room.world = undefined;
@@ -138,7 +145,7 @@ export function createHub(store: Store, instance: string) {
     connect(ws: WebSocket) {
       let room: Room | undefined;
       let client: Client | undefined;
-      let joining = false, gone = false, count = 0, windowStart = Date.now();
+      let joining = false, gone = false, left = false, count = 0, windowStart = Date.now();
       ws.on('error', () => ws.terminate());
       ws.on('message', (raw) => {
         if (Date.now() - windowStart > 1000) { windowStart = Date.now(); count = 0; }
@@ -146,6 +153,7 @@ export function createHub(store: Store, instance: string) {
         let m: any;
         try { m = JSON.parse(String(raw)); } catch { return; }
         if (client) client.heard = Date.now();
+        if (m?.type === 'bye') left = true;
         if (m?.type === 'join' && !joining) {
           joining = true;
           void inTurn(async () => {
@@ -154,20 +162,20 @@ export function createHub(store: Store, instance: string) {
             const hash = (s: string) => createHash('sha256').update(s).digest('hex');
             const pid = hash(String(m.secret)).slice(0, 16);
             const id = hash(`${m.secret}:${m.tab}`).slice(0, 8);
-            const kite = kiteById(String(m.kiteId));
-            const profile: Profile = { name: cleanText(m.name) || 'Patangbaaz', kiteId: kite.id, manjhaId: manjhaById(String(m.manjhaId)).id, design: cleanDesign(m.design, kite.design) };
+            const kite = kiteById(await owned(pid, String(m.kiteId)));
+            const profile: Profile = { name: cleanText(m.name) || 'Patangbaaz', kiteId: kite.id, manjhaId: manjhaById(await owned(pid, String(m.manjhaId))).id, design: cleanDesign(m.design, kite.design) };
             const key = await pickRoom(terrace, id);
             const r = await open(key, terrace);
             if (gone) { if (!r.clients.size) await shut(r); return; }
             room = r;
-            client = { id, member: { profile, pid, inst: instance, seen: Date.now() }, heard: Date.now() };
+            client = { id, member: { profile, pid, inst: instance, seen: Date.now(), since: Date.now() }, heard: Date.now() };
             r.clients.set(ws, client);
             await store.setMember(key, id, JSON.stringify(client.member));
             ws.send(JSON.stringify({ type: 'welcome', id, terrace }));
             await housekeeping(r);
           }).catch((e) => { console.error(e); ws.close(1011); });
         } else if (m?.type === 'input' && room && client) {
-          const input: Input = { tugs: Number(m.tugs) || 0, dheel: m.dheel === true, reel: Number(m.reel) || 0 };
+          const input: Input = { tugs: Number(m.tugs) || 0, pull: m.pull === true, dheel: m.dheel === true, reel: Number(m.reel) || 0, seq: Number.isInteger(m.seq) ? m.seq : undefined };
           if (room.world) applyInput(room.world, client.id, input);
           else void store.publish(`in:${room.key}`, JSON.stringify({ id: client.id, input })).catch(console.error);
         }
@@ -178,8 +186,9 @@ export function createHub(store: Store, instance: string) {
         if (!r || !c) return;
         r.clients.delete(ws);
         void (async () => {
-          // A reconnect with the same id may already have replaced this socket.
-          if (![...r.clients.values()].some((o) => o.id === c.id)) await store.dropMember(r.key, c.id);
+          // Only a player who says goodbye loses the kite at once. A broken connection has STALE ms to come back.
+          const kept = left && (await store.members(r.key))[c.id];
+          if (kept && (JSON.parse(kept) as Member).since === c.member.since) await store.dropMember(r.key, c.id);
           if (!r.clients.size) await shut(r);
           else await housekeeping(r);
         })().catch(console.error);

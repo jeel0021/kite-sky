@@ -1,7 +1,9 @@
 // All names, designs and numbers here are original to this game.
 export type Pattern = 'plain' | 'split' | 'diamond' | 'stripes' | 'moon' | 'checks' | 'sun';
 export const PATTERNS: Pattern[] = ['plain', 'split', 'diamond', 'stripes', 'moon', 'checks', 'sun'];
-export type Design = { a: string; b: string; pattern: Pattern; text: string; photo?: string };
+export type Sticker = '' | 'star' | 'heart' | 'lotus' | 'bird' | 'bolt' | 'eye';
+export const STICKERS: Sticker[] = ['', 'star', 'heart', 'lotus', 'bird', 'bolt', 'eye'];
+export type Design = { a: string; b: string; pattern: Pattern; text: string; sticker?: Sticker; photo?: string };
 
 export type Kite = { id: string; name: string; price: number; speed: number; lift: number; spin: number; size: number; design: Design };
 const d = (a: string, b: string, pattern: Pattern): Design => ({ a, b, pattern, text: '' });
@@ -23,8 +25,8 @@ export const KITES: Kite[] = [
 export type Manjha = { id: string; name: string; price: number; power: number; tough: number; color: string };
 const m = (id: string, name: string, price: number, power: number, tough: number, color: string): Manjha => ({ id, name, price, power, tough, color });
 export const MANJHAS: Manjha[] = [
-  m('saada', 'Saada', 0, 1, 1, '#ffffff'),
-  m('gulabi', 'Gulabi', 100, 1.12, 1.02, '#ff77b7'),
+  m('gulabi', 'Gulabi', 0, 1, 1, '#ff2f92'),
+  m('saada', 'Saada', 100, 1.12, 1.02, '#ffffff'),
   m('hara', 'Hara Kaanch', 220, 1.22, 1.05, '#70ff9a'),
   m('dori', 'Mazboot Dori', 300, 1.05, 1.4, '#c9a36b'),
   m('kesari', 'Kesari Dhaar', 420, 1.38, 1.1, '#ffa63d'),
@@ -34,29 +36,30 @@ export const MANJHAS: Manjha[] = [
   m('sona', 'Sona Taar', 1500, 1.8, 1.55, '#ffd700'),
 ];
 
-export type Sky = 'dawn' | 'day' | 'noon' | 'dusk' | 'night';
-export type Terrace = { id: number; name: string; city: string; sky: Sky; walls: string[]; wind: number; bots: number; skill: number; goal: number; domes: boolean; water: boolean; hills: boolean };
+export type Sky = 'dawn' | 'noon' | 'golden' | 'dusk' | 'night';
+/** Which kind of town: decides wall colours, roof shapes, openings and the skyline behind it. */
+export type Style = 'pol' | 'rajasthan' | 'mughal' | 'himal' | 'coast';
+export type Terrace = { id: number; name: string; city: string; style: Style; sky: Sky; walls: string[]; wind: number; bots: number; skill: number; goal: number; loots: number };
 
-const places: [string, string][] = [
-  ['Peepal Chowk', 'Amdavad'], ['Haveli Gali', 'Jaipur'], ['Chai Kona', 'Surat'], ['Ghat Upar', 'Varanasi'], ['Neel Basti', 'Jodhpur'],
-  ['Sagar Chawl', 'Mumbai'], ['Purani Havel', 'Delhi'], ['Nawab Chhat', 'Lucknow'], ['Charbagh Roof', 'Hyderabad'], ['Jheel Kinara', 'Udaipur'],
-  ['Howrah Para', 'Kolkata'], ['Anarkali Terrace', 'Lahore'], ['Pahadi Tol', 'Kathmandu'], ['Kapda Market', 'Vadodara'], ['Kesar Mohalla', 'Amritsar'],
-  ['Sheher Kot', 'Bikaner'], ['Raat Bazaar', 'Indore'], ['Dariya Mahal', 'Rajkot'], ['Utsav Shikhar', 'Amdavad'],
+const PINK = ['#d99a83', '#cf8a74', '#e0b59c', '#c98f6f', '#dcc3a6'], BLUE = ['#6f9cc4', '#8db3d3', '#5d86b3', '#d9d6c8', '#a9c1d2'];
+const LIME = ['#d8c49c', '#cfa777', '#a9bfae', '#e3d9c3', '#c98d6b', '#9fb4bd'], SAND = ['#cfa878', '#c0935f', '#dcc198', '#b98458', '#e0cfae'];
+const BRICK = ['#b98f74', '#a9765b', '#d3bfa2', '#c2ab8b', '#8f9f98'], SEA = ['#a8bfb8', '#dcd3bd', '#c7a98a', '#8fb0b8', '#d6b6a0'];
+const places: [string, string, Style, Sky, string[]][] = [
+  ['Peepal Chowk', 'Ahmedabad', 'pol', 'golden', LIME], ['Dariya Khancho', 'Khambhat', 'coast', 'noon', SEA], ['Zari Gali', 'Surat', 'coast', 'dawn', SEA],
+  ['Haveli Gali', 'Jaipur', 'rajasthan', 'golden', PINK], ['Neel Basti', 'Jodhpur', 'rajasthan', 'noon', BLUE], ['Kapda Market', 'Vadodara', 'pol', 'dusk', LIME],
+  ['Raat Bazaar', 'Rajkot', 'pol', 'night', LIME], ['Ghat Upar', 'Varanasi', 'mughal', 'dawn', SAND], ['Nawab Chhat', 'Lucknow', 'mughal', 'golden', SAND],
+  ['Jheel Kinara', 'Udaipur', 'rajasthan', 'dusk', SAND], ['Nadi Para', 'Dhaka', 'mughal', 'noon', BRICK], ['Gumbad Gali', 'Lahore', 'mughal', 'golden', BRICK],
+  ['Pahadi Tol', 'Kathmandu', 'himal', 'noon', BRICK], ['Charbagh Roof', 'Hyderabad', 'mughal', 'dusk', SAND], ['Kesar Mohalla', 'Amritsar', 'mughal', 'dawn', BRICK],
+  ['Sheher Kot', 'Bikaner', 'rajasthan', 'night', PINK], ['Kumhar Tol', 'Bhaktapur', 'himal', 'golden', BRICK], ['Bandar Mahal', 'Khambhat', 'coast', 'dusk', SEA],
+  ['Utsav Shikhar', 'Ahmedabad', 'pol', 'night', LIME],
 ];
-const palettes = [
-  ['#f4a261', '#e9c46a', '#e76f51', '#f1faee', '#a8dadc'], ['#f7a9a8', '#e8998d', '#f4d6cc', '#d4a373', '#faedcd'],
-  ['#8ecae6', '#bde0fe', '#5a9bd5', '#f1faee', '#468faf'], ['#d8c3a5', '#c9ada7', '#e8d5b7', '#a98467', '#f0ead2'],
-];
-const skies: Sky[] = ['day', 'dawn', 'noon', 'dusk', 'day', 'night'];
-export const TERRACES: Terrace[] = places.map(([name, city], i) => ({
-  id: i, name, city,
-  sky: i === 18 ? 'night' : skies[i % skies.length],
-  walls: city === 'Jaipur' ? palettes[1] : city === 'Jodhpur' ? palettes[2] : palettes[i % 4],
-  wind: 0.85 + (i % 5) * 0.09,
-  bots: Math.min(5, 2 + Math.floor(i / 6)),
-  skill: Math.min(1, 0.15 + i * 0.047),
-  goal: 2 + Math.floor(i / 4),
-  domes: i % 3 === 1, water: i % 4 !== 3, hills: i % 5 === 2 || city === 'Kathmandu',
+export const TERRACES: Terrace[] = places.map(([name, city, style, sky, walls], i) => ({
+  id: i, name, city, style, sky, walls,
+  wind: Math.round((0.82 + i * 0.028) * 100) / 100,
+  bots: Math.min(5, 2 + Math.floor(i / 5)),
+  skill: Math.min(1, 0.12 + i * 0.049),
+  goal: 2 + Math.floor(i / 3),
+  loots: 1 + Math.floor(i / 7),
 }));
 
 export const BOT_NAMES = ['Pappu', 'Meena Ben', 'Chintu', 'Farida', 'Bablu', 'Kavya', 'Imran', 'Dadaji', 'Rinku', 'Sweety', 'Harpreet', 'Jignesh'];
@@ -77,5 +80,6 @@ export const cleanDesign = (x: unknown, fallback: Design): Design => {
     b: COLOR.test(v.b ?? '') ? v.b! : fallback.b,
     pattern: PATTERNS.includes(v.pattern as Pattern) ? (v.pattern as Pattern) : fallback.pattern,
     text: cleanText(v.text, 8),
+    ...(v.sticker && STICKERS.includes(v.sticker) ? { sticker: v.sticker } : {}),
   };
 };

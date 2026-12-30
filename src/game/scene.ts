@@ -1,423 +1,493 @@
-// The 3D world: sky, city, terraces, neighbours, kites and lines. All geometry is built in code.
+// The 3D view of one terrace: puts the town, sky, people, kites and lines together and moves them every frame.
 import * as THREE from 'three';
-import type { Sky, Terrace } from './data';
-import { manjhaById, kiteById, type Design } from './data';
-import { HAND_Y, mulberry, type KiteView, type View } from './sim';
-import { paintKite } from './textures';
-import { buildCity, GROUND } from './env/city';
-import { loadTexture, makeMaterials, type MaterialName } from './env/materials';
+import type { Terrace } from './data';
+import { kiteById, manjhaById } from './data';
+import { EYE, HAND, mulberry, type KiteView, type Vec, type View } from './sim';
+import { buildCity } from './env/city';
+import type { Kind } from './env/batch';
+import { loadTexture, makeMaterials, type MaterialName, type Tier } from './env/materials';
 import { placeProps } from './env/props';
+import { SkyDome } from './env/sky';
+import { KiteFactory } from './kites';
+import { CAST, People, POSE } from './people';
+import { Thread } from './thread';
 
-const SKIES: Record<Sky, { top: string; low: string; sun: string; sunPos: [number, number, number]; light: number; ambient: number; fog: string }> = {
-  dawn: { top: '#5b7fd1', low: '#ffc9a3', sun: '#ffd2a0', sunPos: [-0.7, 0.18, -0.7], light: 1.6, ambient: 1.2, fog: '#e8b9a8' },
-  day: { top: '#2f7fe0', low: '#cfeaff', sun: '#fff6d8', sunPos: [0.5, 0.65, -0.5], light: 2.2, ambient: 1.4, fog: '#c4ddf0' },
-  noon: { top: '#1d6fd8', low: '#a9d8ff', sun: '#ffffff', sunPos: [0.15, 0.9, -0.3], light: 2.5, ambient: 1.4, fog: '#bcd9ee' },
-  dusk: { top: '#3b3a86', low: '#ff9b6a', sun: '#ffb25c', sunPos: [0.65, 0.12, -0.75], light: 1.5, ambient: 1, fog: '#c98080' },
-  night: { top: '#050b24', low: '#2b2c5e', sun: '#dfe6ff', sunPos: [-0.4, 0.5, -0.7], light: 0.7, ambient: 0.9, fog: '#1c2047' },
-};
+type KiteObj = { group: THREE.Group; face: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>; line: Thread; label?: THREE.Sprite; key: string; pos: THREE.Vector3; heading: number; seen: boolean; hurt: number };
+type LooseObj = { face: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>; line: Thread; ring: THREE.Sprite; pos: THREE.Vector3; trail: THREE.Vector3[] };
+export type Quality = 'auto' | Tier;
 
-type KiteObj = { group: THREE.Group; face: THREE.Mesh; line: THREE.Line; tail: THREE.Line; key: string; pos: THREE.Vector3; heading: number; seen: boolean; trail: THREE.Vector3[] };
-type Person = { group: THREE.Group; label: THREE.Sprite; seen: boolean };
+const FOV = 60;
+const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 
-const mat = (color: string, extra: THREE.MeshLambertMaterialParameters = {}) => new THREE.MeshLambertMaterial({ color, ...extra });
-const box = (w: number, h: number, d: number, m: THREE.Material, x = 0, y = 0, z = 0) => {
-  const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m);
-  b.position.set(x, y, z);
-  return b;
-};
-const lineObj = (points: number, color: string, opacity = 1) => {
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(points * 3), 3));
-  const l = new THREE.Line(g, new THREE.LineBasicMaterial({ color, transparent: opacity < 1, opacity }));
-  l.frustumCulled = false;
-  return l;
-};
-const setPoints = (l: THREE.Line, at: (i: number, n: number) => THREE.Vector3) => {
-  const a = l.geometry.getAttribute('position') as THREE.BufferAttribute;
-  for (let i = 0; i < a.count; i++) { const p = at(i, a.count); a.setXYZ(i, p.x, p.y, p.z); }
-  a.needsUpdate = true;
-};
+/** A first guess from the device; the frame clock corrects it while playing. */
+export function guessTier(): Tier {
+  const phone = matchMedia('(pointer: coarse)').matches, cores = navigator.hardwareConcurrency ?? 4, memory = (navigator as { deviceMemory?: number }).deviceMemory ?? 8;
+  if (phone) return cores >= 8 && memory >= 6 ? 'medium' : 'low';
+  return cores >= 8 ? 'high' : cores >= 4 ? 'medium' : 'low';
+}
 
-function textSprite(text: string, scale = 1) {
+function canvasTexture(w: number, h: number, paint: (g: CanvasRenderingContext2D) => void) {
   const c = document.createElement('canvas');
-  c.width = 256; c.height = 64;
-  const g = c.getContext('2d')!;
-  g.font = 'bold 34px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
-  g.lineWidth = 6; g.strokeStyle = 'rgba(20,10,30,.75)'; g.strokeText(text, 128, 32, 250);
-  g.fillStyle = '#fff'; g.fillText(text, 128, 32, 250);
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: false, transparent: true }));
-  s.scale.set(4 * scale, scale, 1);
+  c.width = w; c.height = h;
+  paint(c.getContext('2d')!);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+const softDot = () => canvasTexture(64, 64, (g) => { const r = g.createRadialGradient(32, 32, 0, 32, 32, 32); r.addColorStop(0, '#fff'); r.addColorStop(0.35, 'rgba(255,255,255,.5)'); r.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = r; g.fillRect(0, 0, 64, 64); });
+const softBox = () => canvasTexture(64, 64, (g) => { for (let i = 0; i < 16; i++) { g.fillStyle = 'rgba(255,255,255,.13)'; g.beginPath(); g.roundRect(i * 1.25, i * 1.25, 64 - i * 2.5, 64 - i * 2.5, 16 - i * 0.6); g.fill(); } });
+
+function nameTag(text: string, colour: string) {
+  const map = canvasTexture(256, 64, (g) => {
+    g.font = '600 27px system-ui, sans-serif';
+    const w = Math.min(236, g.measureText(text).width + 42);
+    g.fillStyle = 'rgba(16,20,34,.62)'; g.beginPath(); g.roundRect(128 - w / 2, 10, w, 42, 21); g.fill();
+    g.fillStyle = colour; g.beginPath(); g.arc(128 - w / 2 + 18, 31, 6, 0, 7); g.fill();
+    g.fillStyle = '#fff'; g.textBaseline = 'middle'; g.fillText(text, 128 - w / 2 + 31, 32, w - 40);
+  });
+  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map, depthTest: false, transparent: true, sizeAttenuation: false, fog: false, toneMapped: false }));
+  s.scale.set(0.2, 0.05, 1); s.center.set(0.5, -0.55); s.renderOrder = 6;
   return s;
 }
 
-function makePerson(shirt: string) {
-  const p = new THREE.Group();
-  const skin = mat('#b97a56');
-  p.add(box(0.18, 0.8, 0.2, mat('#2f3542'), -0.13, 0.4), box(0.18, 0.8, 0.2, mat('#2f3542'), 0.13, 0.4));
-  p.add(box(0.56, 0.7, 0.3, mat(shirt), 0, 1.15));
-  const head = new THREE.Mesh(new THREE.SphereGeometry(0.19, 12, 10), skin);
-  head.position.y = 1.72;
-  const hair = new THREE.Mesh(new THREE.SphereGeometry(0.2, 12, 8, 0, Math.PI * 2, 0, Math.PI / 2), mat('#1c1410'));
-  hair.position.y = 1.75;
-  p.add(head, hair);
-  for (const side of [-1, 1]) { // arms reach forward to the line
-    const arm = box(0.12, 0.62, 0.12, mat(shirt), side * 0.3, 1.33, -0.2);
-    arm.rotation.x = Math.PI / 2.6; arm.rotation.z = -side * 0.35;
-    p.add(arm);
-  }
-  return p;
-}
+/** Where the line lies in each hand picture, in pixels of 768: `line` leaves for the kite, `tail` comes from the reel. */
+const GRIPS = { hold: { line: [176, 168], tail: [195, 374] }, pull: { line: [190, 174], tail: [210, 374] }, release: { line: [350, 197], tail: [220, 375] } } as const;
 
 export class Scene {
+  readonly tier: Tier;
   private renderer: THREE.WebGLRenderer;
   private scene = new THREE.Scene();
-  private camera = new THREE.PerspectiveCamera(66, 1, 0.1, 2000);
+  private camera = new THREE.PerspectiveCamera(FOV, 1, 0.1, 2200);
+  private sky: SkyDome;
+  private factory: KiteFactory;
+  private people: People;
   private kites = new Map<string, KiteObj>();
-  private loose = new Map<number, THREE.Mesh>();
-  private people = new Map<string, Person>();
-  private flag!: THREE.Mesh;
-  private birds: THREE.Group[] = [];
-  private spool = new THREE.Group();
+  private loose = new Map<number, LooseObj>();
+  private flag!: THREE.Mesh<THREE.PlaneGeometry>;
+  private birds!: THREE.InstancedMesh;
+  private birdPath: { r: number; h: number; p: number; s: number; z: number }[] = [];
+  private lanterns: { mesh: THREE.InstancedMesh; halo: THREE.Points; at: { x: number; z: number; phase: number }[] } | null = null;
   private sparks: THREE.Points;
-  private look = new THREE.Vector3(0, 14, -40);
-  private textures = new Map<string, THREE.CanvasTexture>();
-  private marker = new THREE.Mesh(new THREE.ConeGeometry(0.42, 0.95, 3), new THREE.MeshBasicMaterial({ color: '#ffffff', depthTest: false, transparent: true, opacity: 0.9 }));
+  private spark: { p: THREE.Vector3; v: THREE.Vector3; life: number }[] = Array.from({ length: 70 }, () => ({ p: V(0, -500), v: V(), life: 0 }));
+  private hands = new THREE.Group();
+  private hand!: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>;
+  private firki!: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>;
+  private slackLine = new Thread(21, { color: '#ffffff', world: 0.0016, minPx: 1, maxPx: 2, glint: 0 });
+  private handMaps: Partial<Record<'hold' | 'pull' | 'release', THREE.Texture>> = {};
+  private handKick = 0;
+  private lineAt = new THREE.Vector2(...GRIPS.hold.line);
+  private tailAt = new THREE.Vector2(...GRIPS.hold.tail);
+  private gripTo = new THREE.Vector2();
+  private dye = { value: new THREE.Color('#ff2f92') };
+  private look = V(0, 12, -40);
+  private shake = 0;
   private time = 0;
+  private intro = 0;
   private disposed = false;
-  private clouds: THREE.SpriteMaterial[] = [];
+  private dot = softDot();
+  private pixel: number;
+  private slow = 0; private counted = 0; private spent = 0;
+  private nose = new THREE.Mesh(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute([0, 0.34, 0, -0.3, -0.2, 0, 0, -0.06, 0, 0, 0.34, 0, 0, -0.06, 0, 0.3, -0.2, 0], 3)), new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.8, depthTest: false, side: THREE.DoubleSide, toneMapped: false, fog: false }));
+  private ringMap = canvasTexture(128, 128, (g) => { g.strokeStyle = '#ffe08a'; g.lineWidth = 7; g.setLineDash([26, 14]); g.beginPath(); g.arc(64, 64, 54, 0, 7); g.stroke(); });
 
-  constructor(private canvas: HTMLCanvasElement, private terrace: Terrace) {
+  constructor(private canvas: HTMLCanvasElement, private terrace: Terrace, quality: Quality = 'auto', private fixed = quality !== 'auto') {
+    this.tier = quality === 'auto' ? guessTier() : quality;
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-    this.build();
+    this.pixel = Math.min(window.devicePixelRatio, this.tier === 'high' ? 2 : this.tier === 'medium' ? 1.5 : 1.15);
+    this.renderer.setPixelRatio(this.pixel);
+    const t = terrace, alive = () => !this.disposed, rand = mulberry(t.id * 31 + 7), night = t.sky === 'night';
+    this.sky = new SkyDome(this.scene, this.renderer, t.sky, t.style, t.id * 13 + 1, this.tier, alive);
+    const m = this.sky.mood, tint = new THREE.Color(m.tint), haze = new THREE.Color(m.haze), sun = new THREE.Color(m.sun);
+    Thread.sun.value.copy(sun); Thread.haze.value.copy(haze); Thread.fog.value = m.fog * 0.6;
+    this.factory = new KiteFactory({ sun: sun.clone().multiplyScalar(night ? 0.35 : 1), sunDir: this.sky.sunDir, sky: tint.clone().multiplyScalar(night ? 0.95 : 1), haze, fog: m.fog * 0.55, glow: night ? 0.25 : 0 }, alive);
+    this.people = new People(this.scene, tint, haze, m.fog, sun, this.tier, alive);
+    this.buildTown(alive);
+
+    this.scene.add(this.factory.crowd(this.tier === 'low' ? 60 : 170, rand, ['#d6336c', '#e8a317', '#2f74c0', '#3a9d5d', '#7a3fa0', '#f2ede2', '#d9480f', '#222222', '#c92a2a']));
+    this.buildFlag(alive);
+    this.buildBirds(rand, night, alive);
+    if (night) this.buildLanterns(rand);
+    this.buildHands(tint, alive);
+
     const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(60 * 3), 3));
-    const dot = document.createElement('canvas');
-    dot.width = dot.height = 32;
-    const d2 = dot.getContext('2d')!, glow = d2.createRadialGradient(16, 16, 0, 16, 16, 16);
-    glow.addColorStop(0, '#fff'); glow.addColorStop(1, 'rgba(255,255,255,0)');
-    d2.fillStyle = glow; d2.fillRect(0, 0, 32, 32);
-    this.sparks = new THREE.Points(g, new THREE.PointsMaterial({ color: '#ffd76a', size: 0.45, map: new THREE.CanvasTexture(dot), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
-    this.sparks.frustumCulled = false;
-    this.marker.renderOrder = 2;
-    this.scene.add(this.sparks, this.marker);
+    g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(this.spark.length * 3), 3));
+    this.sparks = new THREE.Points(g, new THREE.PointsMaterial({ color: '#ffd98a', size: 0.4, map: this.dot, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false, fog: false }));
+    this.sparks.frustumCulled = false; this.sparks.renderOrder = 5;
+    this.nose.renderOrder = 4;
+    this.scene.add(this.sparks, this.nose, this.camera);
     this.resize();
   }
 
-  private build() {
-    const t = this.terrace, sky = SKIES[t.sky], rand = mulberry(t.id * 977 + 5), night = t.sky === 'night';
-    this.scene.fog = new THREE.Fog(sky.fog, 90, 520);
-    const sunDir = new THREE.Vector3(...sky.sunPos).normalize();
-    this.scene.add(new THREE.Mesh(
-      new THREE.SphereGeometry(900, 32, 20),
-      new THREE.ShaderMaterial({
-        side: THREE.BackSide, depthWrite: false, fog: false,
-        uniforms: { top: { value: new THREE.Color(sky.top) }, low: { value: new THREE.Color(sky.low) }, sun: { value: new THREE.Color(sky.sun) }, dir: { value: sunDir } },
-        vertexShader: 'varying vec3 v; void main(){ v = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
-        fragmentShader: `uniform vec3 top, low, sun, dir; varying vec3 v;
-          void main(){ float h = clamp(v.y, 0.0, 1.0); vec3 c = mix(low, top, pow(h, 0.55));
-          float d = max(dot(normalize(v), dir), 0.0); c += sun * (smoothstep(0.9993, 0.9996, d) + pow(d, 24.0) * 0.28);
-          gl_FragColor = vec4(c, 1.0); #include <colorspace_fragment>
-          }`.replace('#include <colorspace_fragment>', '\n#include <colorspace_fragment>\n'),
-      }),
-    ));
-    const light = new THREE.DirectionalLight(sky.sun, sky.light);
-    light.position.copy(sunDir).multiplyScalar(100);
-    this.scene.add(light, new THREE.HemisphereLight(sky.top, '#8a6a55', sky.ambient));
-
-    // Soft clouds, or stars at night.
-    if (night) {
-      const pos = new Float32Array(900);
-      for (let i = 0; i < 300; i++) { const a = rand() * 7, e = 0.1 + rand() * 1.3; pos.set([Math.cos(e) * Math.sin(a) * 800, Math.sin(e) * 800, Math.cos(e) * Math.cos(a) * 800], i * 3); }
-      const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-      this.scene.add(new THREE.Points(g, new THREE.PointsMaterial({ color: '#fff', size: 1.6, sizeAttenuation: false, fog: false })));
-    } else {
-      const c = document.createElement('canvas'); c.width = 256; c.height = 128;
-      const g = c.getContext('2d')!;
-      for (let i = 0; i < 26; i++) {
-        const x = 50 + rand() * 156, y = 55 + rand() * 30, r = 18 + rand() * 26;
-        const grad = g.createRadialGradient(x, y, 0, x, y, r);
-        grad.addColorStop(0, 'rgba(255,255,255,.5)'); grad.addColorStop(1, 'rgba(255,255,255,0)');
-        g.fillStyle = grad; g.fillRect(0, 0, 256, 128);
-      }
-      const tex = new THREE.CanvasTexture(c);
-      for (let i = 0; i < 16; i++) {
-        const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, opacity: 0.75, fog: false, depthWrite: false }));
-        s.position.set((rand() - 0.5) * 900, 80 + rand() * 220, -350 - rand() * 250);
-        s.scale.set(140 + rand() * 120, 60 + rand() * 40, 1);
-        this.scene.add(s);
-        if (i === 0) loadTexture('clouds', (t) => this.clouds.forEach((m) => { m.map = t; m.needsUpdate = true; }));
-        this.clouds.push(s.material);
-      }
-    }
-
-    // A painted skyline far behind the built rooftops, mirrored so it has no seam.
-    const skyline = new THREE.Mesh(
-      new THREE.CylinderGeometry(420, 420, 165, 64, 1, true),
-      new THREE.MeshBasicMaterial({ side: THREE.BackSide, transparent: true, alphaTest: 0.02, depthWrite: false, fog: false }),
-    );
-    skyline.position.y = GROUND + 165 / 2;
-    skyline.visible = false;
-    this.scene.add(skyline);
-    loadTexture(`skyline-${t.sky}`, (tex) => {
-      tex.wrapS = THREE.MirroredRepeatWrapping; tex.repeat.set(4, 1);
-      skyline.material.map = tex; skyline.material.needsUpdate = true; skyline.visible = true;
-    });
-
-    this.buildTown(light, sunDir);
-    for (let i = 0; i < 34; i++) { // distant kites of other families
-      const far = new THREE.Mesh(new THREE.PlaneGeometry(1.4, 1.4), new THREE.MeshBasicMaterial({ color: new THREE.Color().setHSL(rand(), 0.8, 0.55), side: THREE.DoubleSide }));
-      far.rotation.z = Math.PI / 4; far.position.set((rand() - 0.5) * 320, 15 + rand() * 55, -90 - rand() * 200);
-      this.scene.add(far);
-    }
-
-    const wood = mat('#6b4a2f');
-    this.scene.add(box(0.1, 4.2, 0.1, wood));
-    this.scene.children.at(-1)!.position.set(3.4, 2.1, -1.8);
-    this.flag = new THREE.Mesh(new THREE.PlaneGeometry(1.1, 0.55, 10, 1), mat('#ff7b00', { side: THREE.DoubleSide, emissive: '#a64b00' }));
-    this.scene.add(this.flag);
-
-    const drum = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.32, 16), mat('#e83e8c'));
-    drum.rotation.z = Math.PI / 2;
-    for (const side of [-1, 1]) {
-      const rim = new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.17, 0.035, 16), wood);
-      rim.rotation.z = Math.PI / 2; rim.position.x = side * 0.18; this.spool.add(rim);
-      const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.028, 0.22, 8), wood);
-      grip.rotation.z = Math.PI / 2; grip.position.x = side * 0.3; this.spool.add(grip);
-      const hand = new THREE.Mesh(new THREE.SphereGeometry(0.075, 12, 10), mat('#b97a56'));
-      hand.position.x = side * 0.34; hand.scale.set(1, 0.8, 1.2); this.spool.add(hand);
-    }
-    this.spool.add(drum);
-    this.spool.scale.setScalar(0.55);
-    this.scene.add(this.spool);
-
-    for (let i = 0; i < (night ? 0 : 14); i++) {
-      const bird = new THREE.Group();
-      const m = mat('#2a2633');
-      const l = box(0.7, 0.06, 0.2, m, -0.33), r = box(0.7, 0.06, 0.2, m, 0.33);
-      bird.add(l, r);
-      bird.userData = { r: 30 + rand() * 90, h: 25 + rand() * 40, p: rand() * 7, s: 0.08 + rand() * 0.1 };
-      this.birds.push(bird); this.scene.add(bird);
-    }
-  }
-
   /** Houses, terrace and props, grown from the terrace seed. Shadows are drawn once: the town never moves. */
-  private buildTown(sun: THREE.DirectionalLight, sunDir: THREE.Vector3) {
-    const t = this.terrace, alive = () => !this.disposed;
-    const city = buildCity(t);
-    const tile = makeMaterials(alive);
-    const glow = new THREE.MeshBasicMaterial({ vertexColors: true });
-    const flat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.25, metalness: 0.2 });
-    const material = (kind: MaterialName | 'glow' | 'flat') => (kind === 'glow' ? glow : kind === 'flat' ? flat : tile(kind));
+  private buildTown(alive: () => boolean) {
+    const t = this.terrace, sun = this.sky.sun, city = buildCity(t, this.tier), tile = makeMaterials(alive, this.tier);
+    const paint = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92 });
+    const lit = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, emissive: '#000000', emissiveIntensity: t.sky === 'night' ? 0.95 : 0.7 });
+    loadTexture('facade', (map) => { if (!alive()) return map.dispose(); paint.map = lit.map = lit.emissiveMap = map; lit.emissive.set('#ffffff'); paint.needsUpdate = lit.needsUpdate = true; });
+    const own: Partial<Record<Kind, THREE.Material>> = {
+      glow: new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false }),
+      flat: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.42, metalness: 0.05 }),
+      facade: paint, lit,
+      shade: new THREE.MeshBasicMaterial({ color: '#0d0805', map: null, alphaMap: softBox(), transparent: true, opacity: 0.5, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }),
+    };
+    const material = (kind: Kind) => own[kind] ?? tile(kind as MaterialName);
     this.scene.add(city.far.build(material, false), city.near.build(material, true));
 
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.shadowMap.autoUpdate = false;
     this.renderer.shadowMap.needsUpdate = true;
+    const size = this.tier === 'high' ? 4096 : this.tier === 'medium' ? 2048 : 1024;
     sun.castShadow = true;
-    sun.shadow.mapSize.set(2048, 2048);
-    sun.shadow.bias = -0.0008;
-    sun.shadow.normalBias = 0.06;
-    sun.target.position.set(0, -6, -34);
-    sun.position.copy(sunDir).setY(Math.max(0.3, sunDir.y)).normalize().multiplyScalar(120).add(sun.target.position);
-    Object.assign(sun.shadow.camera, { left: -70, right: 70, top: 60, bottom: -60, near: 1, far: 260 });
-    this.scene.add(sun.target);
-    // The painted sun is mostly behind the town, so a soft fill from our side keeps the walls readable.
-    const fill = new THREE.DirectionalLight('#ffe4c4', t.sky === 'night' ? 0.25 : 1.35);
-    fill.position.set(0.35, 0.55, 1);
-    this.scene.add(fill, new THREE.AmbientLight('#ffffff', t.sky === 'night' ? 0.15 : 0.45));
-    placeProps(this.scene, city.props, alive, (p) => p.z > -75, () => (this.renderer.shadowMap.needsUpdate = true));
-  }
+    sun.shadow.mapSize.set(size, size);
+    sun.shadow.bias = -0.0006; sun.shadow.normalBias = 0.05; sun.shadow.radius = 2.5;
+    sun.target.position.set(0, -4, -24);
+    sun.position.copy(this.sky.sunDir).multiplyScalar(130).add(sun.target.position);
+    Object.assign(sun.shadow.camera, { left: -56, right: 56, top: 46, bottom: -46, near: 1, far: 280 });
+    placeProps(this.scene, city.props, alive, (p) => p.z > -62, () => (this.renderer.shadowMap.needsUpdate = true));
 
-  private texture(design: Design) {
-    const key = JSON.stringify(design);
-    let t = this.textures.get(key);
-    if (!t) {
-      const made: THREE.CanvasTexture = new THREE.CanvasTexture(paintKite(design, 256, () => (made.needsUpdate = true)));
-      made.colorSpace = THREE.SRGBColorSpace;
-      this.textures.set(key, (t = made));
+    // Wires sag; all of them are one object.
+    const pts: number[] = [];
+    for (const [a, b] of city.wires) {
+      const sag = a.distanceTo(b) * 0.035, n = 10;
+      for (let i = 0; i < n; i++) for (const s of [i / n, (i + 1) / n]) pts.push(a.x + (b.x - a.x) * s, a.y + (b.y - a.y) * s - Math.sin(Math.PI * s) * sag, a.z + (b.z - a.z) * s);
     }
-    return t;
-  }
+    const wg = new THREE.BufferGeometry(); wg.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
+    this.scene.add(new THREE.LineSegments(wg, new THREE.LineBasicMaterial({ color: '#1d1a18', transparent: true, opacity: 0.6 })));
 
-  private kiteMesh(design: Design, size: number) {
-    // A bowed diamond, so it catches the light like paper on bamboo.
-    const g = new THREE.PlaneGeometry(1, 1, 8, 8);
-    const pos = g.getAttribute('position'), uv = g.getAttribute('uv');
-    for (let i = 0; i < pos.count; i++) {
-      const u = uv.getX(i) - 0.5, v = uv.getY(i) - 0.5;
-      const x = (u + v) * 0.5, y = (v - u) * 0.5; // turn the square into a diamond
-      pos.setXYZ(i, x * 2, y > 0 ? y * 1.45 : y * 2.3, -x * x * 0.9); // short nose, long foot, wide wings
-      uv.setXY(i, x + 0.5, y + 0.5);
+    if (city.lamps.length) {
+      const lg = new THREE.BufferGeometry().setFromPoints(city.lamps);
+      this.scene.add(new THREE.Points(lg, new THREE.PointsMaterial({ color: '#ff9a3c', size: 1.3, map: this.dot, transparent: true, opacity: 0.6, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false })));
+      const warm = new THREE.PointLight('#ff9a48', t.sky === 'night' ? 9 : 5, 14, 1.8);
+      warm.position.set(0, 1.9, -3.4);
+      this.scene.add(warm);
     }
-    g.computeVertexNormals();
-    const face = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ map: this.texture(design), side: THREE.DoubleSide, alphaTest: 0.5 }));
-    face.scale.setScalar(size);
-    return face;
-  }
-
-  private newKite(f: KiteView, mine: boolean): KiteObj {
-    const group = new THREE.Group();
-    const size = 1.75 * kiteById(f.kiteId).size;
-    const face = this.kiteMesh(f.design, size);
-    const tassel = new THREE.Mesh(new THREE.ConeGeometry(0.28, 0.7, 4), new THREE.MeshBasicMaterial({ color: f.design.b }));
-    tassel.position.y = -size * 1.2;
-    tassel.rotation.z = Math.PI;
-    group.add(face, tassel);
-    const color = manjhaById(f.manjhaId).color;
-    const line = lineObj(24, color, mine ? 0.95 : 0.6);
-    const tail = lineObj(14, f.design.a);
-    this.scene.add(group, line, tail);
-    const pos = new THREE.Vector3(f.x, f.y, f.z);
-    return { group, face, line, tail, key: JSON.stringify([f.design, f.kiteId, f.manjhaId, mine]), pos, heading: f.heading, seen: true, trail: Array.from({ length: 14 }, () => pos.clone()) };
-  }
-
-  private drop(o: THREE.Object3D) {
-    this.scene.remove(o);
-    o.traverse((c) => {
-      const m = c as THREE.Mesh;
-      m.geometry?.dispose();
-      (m.material as THREE.Material | undefined)?.dispose();
+    // Soft shadows under everybody's feet, and the spare kites on our wall.
+    const feet = new THREE.InstancedMesh(new THREE.PlaneGeometry(1.1, 0.6).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: '#0d0805', alphaMap: this.dot, transparent: true, opacity: 0.42, depthWrite: false }), city.people.length), at = new THREE.Matrix4();
+    city.people.forEach((p, i) => feet.setMatrixAt(i, at.makeTranslation(p.x, p.y + 0.025, p.z)));
+    feet.renderOrder = 1;
+    this.scene.add(feet);
+    this.people.crowd(city.people);
+    const stock = ['neela', 'mirchi', 'kesar'];
+    city.spare.forEach((s, i) => {
+      const k = kiteById(stock[i]), face = this.factory.mesh(k.design, null);
+      face.scale.setScalar(0.42); face.position.set(s.x, s.y, s.z); face.rotation.set(s.lean, s.turn, 0.06 * (i - 1));
+      face.material.uniforms.bend.value = 0.5;
+      this.scene.add(face);
     });
   }
 
+  private buildFlag(alive: () => boolean) {
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.032, 4.4, 10), new THREE.MeshStandardMaterial({ color: '#a58d62', roughness: 0.8 }));
+    pole.position.set(4.35, 2.2, -4.35);
+    const cloth = new THREE.MeshStandardMaterial({ color: '#f07a1d', side: THREE.DoubleSide, roughness: 0.9, emissive: '#b4460a', emissiveIntensity: this.terrace.sky === 'night' ? 0.12 : 0.35 });
+    loadTexture('materials/cloth-normal', (n) => { if (!alive()) return n.dispose(); n.wrapS = n.wrapT = THREE.RepeatWrapping; n.repeat.set(5, 3); cloth.normalMap = n; cloth.needsUpdate = true; }, false);
+    this.flag = new THREE.Mesh(new THREE.PlaneGeometry(1.25, 0.8, 22, 8), cloth);
+    this.flag.frustumCulled = false;
+    this.scene.add(pole, this.flag);
+  }
+
+  private buildBirds(rand: () => number, night: boolean, alive: () => boolean) {
+    const n = night ? 0 : this.tier === 'low' ? 8 : 20;
+    const mat = new THREE.ShaderMaterial({
+      transparent: true, depthWrite: false, side: THREE.DoubleSide,
+      uniforms: { map: { value: null }, time: { value: 0 }, haze: { value: new THREE.Color(this.sky.mood.haze) } },
+      vertexShader: 'attribute float phase; uniform float time; varying vec2 u; void main(){ float c = sin(time * 0.35 + phase * 30.0) > 0.1 ? floor(mod(time * 8.0 + phase * 9.0, 4.0)) : 1.0; u = vec2((uv.x + c) / 4.0, uv.y); gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(position, 1.0); }',
+      fragmentShader: 'uniform sampler2D map; uniform vec3 haze; varying vec2 u; void main(){ vec4 t = texture2D(map, u); if (t.a < 0.05) discard; gl_FragColor = vec4(mix(t.rgb, haze, 0.22), t.a);\n#include <colorspace_fragment>\n}',
+    });
+    this.birds = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1), mat, Math.max(1, n));
+    this.birds.count = n; this.birds.visible = false; this.birds.frustumCulled = false; this.birds.renderOrder = 1;
+    const phase = new Float32Array(Math.max(1, n));
+    for (let i = 0; i < n; i++) { phase[i] = rand(); this.birdPath.push({ r: 14 + rand() * 50, h: 18 + rand() * 45, p: rand() * 7, s: (0.1 + rand() * 0.12) * (rand() < 0.5 ? 1 : -1), z: -60 - rand() * 90 }); }
+    this.birds.geometry.setAttribute('phase', new THREE.InstancedBufferAttribute(phase, 1));
+    loadTexture('birds', (t) => { if (!alive()) return t.dispose(); mat.uniforms.map.value = t; this.birds.visible = true; });
+    this.scene.add(this.birds);
+  }
+
+  /** Tukkals: paper lanterns carried up the line of a white kite, the sign of Uttarayan night. */
+  private buildLanterns(rand: () => number) {
+    const strings = 7, per = 7, n = strings * per, at: { x: number; z: number; phase: number }[] = [];
+    for (let s = 0; s < strings; s++) at.push({ x: (rand() - 0.5) * 130, z: -45 - rand() * 90, phase: rand() * 7 });
+    const mesh = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.34, 0.25, 0.72, 8, 1, true), new THREE.MeshBasicMaterial({ color: '#ffb861', side: THREE.DoubleSide, toneMapped: false, fog: false }), n);
+    mesh.frustumCulled = false;
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(n * 3), 3));
+    const halo = new THREE.Points(g, new THREE.PointsMaterial({ color: '#ff8c2e', size: 4.6, map: this.dot, transparent: true, opacity: 0.55, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false, fog: false }));
+    halo.frustumCulled = false;
+    this.lanterns = { mesh, halo, at };
+    this.scene.add(mesh, halo);
+  }
+
+  private buildHands(tint: THREE.Color, alive: () => boolean) {
+    const card = () => { const m = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ color: tint, transparent: true, depthTest: false, depthWrite: false, fog: false, toneMapped: false })); m.visible = false; m.renderOrder = 10; return m; };
+    this.hand = card(); this.firki = card();
+    // The photographed reel is wound with pink thread: dye exactly those pixels with the manjha in use.
+    this.firki.material.onBeforeCompile = (s) => {
+      s.uniforms.dye = this.dye;
+      s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nuniform vec3 dye;')
+        .replace('#include <map_fragment>', `#include <map_fragment>
+          vec3 raw = texture2D(map, vMapUv).rgb;
+          float thread = smoothstep(0.08, 0.3, min(raw.r, raw.b) - raw.g) * step(0.36, vMapUv.y) * step(vMapUv.y, 0.75);
+          diffuseColor.rgb = mix(diffuseColor.rgb, diffuse * dye * clamp(raw.r * 1.12, 0.0, 1.15), thread);`);
+    };
+    this.slackLine.renderOrder = 11; this.slackLine.material.depthTest = false;
+    this.hands.add(this.firki, this.hand);
+    this.camera.add(this.hands);
+    this.scene.add(this.slackLine);
+    this.slackLine.visible = false;
+    for (const k of ['hold', 'pull', 'release'] as const) loadTexture(`hand-${k}`, (t) => { if (!alive()) return t.dispose(); this.handMaps[k] = t; if (k === 'hold') { this.hand.material.map = t; this.hand.material.needsUpdate = true; this.hand.visible = true; } });
+    loadTexture('firki', (t) => { if (!alive()) return t.dispose(); this.firki.material.map = t; this.firki.material.needsUpdate = true; this.firki.visible = this.slackLine.visible = true; });
+  }
+
+  private newKite(f: KiteView, mine: boolean): KiteObj {
+    const group = new THREE.Group(), face = this.factory.mesh(f.design, f.kiteId, f.id.length * 7.3 + f.hx);
+    group.add(face);
+    const line = new Thread(mine ? 40 : 24, mine
+      ? { color: manjhaById(f.manjhaId).color, world: 0.006, minPx: 1.9, maxPx: 7, glint: 0.8 }
+      : { color: new THREE.Color(manjhaById(f.manjhaId).color).lerp(new THREE.Color('#ffffff'), 0.35).getStyle(), world: 0.004, minPx: 1.15, maxPx: 3, opacity: 0.85, glint: 0.4 });
+    this.scene.add(group, line);
+    let label: THREE.Sprite | undefined;
+    if (!mine) { label = nameTag(f.name, f.design.a); this.scene.add(label); }
+    return { group, face, line, label, key: JSON.stringify([f.design, f.kiteId, f.manjhaId, mine]), pos: V(f.x, f.y, f.z), heading: f.heading, seen: true, hurt: 0 };
+  }
+
+  private drop(...list: (THREE.Object3D | undefined)[]) {
+    for (const o of list) {
+      if (!o) continue;
+      o.removeFromParent();
+      o.traverse((c) => {
+        const m = c as THREE.Mesh, mat = m.material as (THREE.Material & { map?: THREE.Texture }) | undefined;
+        if (c instanceof Thread) m.geometry.dispose(); // kite faces share one geometry, owned by the factory
+        if (c instanceof THREE.Sprite && mat?.map !== this.ringMap) mat?.map?.dispose();
+        mat?.dispose();
+      });
+    }
+  }
+
   resize() {
-    const w = this.canvas.clientWidth, h = this.canvas.clientHeight;
+    const w = this.canvas.clientWidth, h = Math.max(1, this.canvas.clientHeight);
     this.renderer.setSize(w, h, false);
-    this.camera.aspect = w / Math.max(1, h);
-    this.camera.fov = w < h ? 84 : 66;
+    this.renderer.getDrawingBufferSize(Thread.res);
+    this.camera.aspect = w / h;
+    this.camera.fov = w < h ? 82 : FOV;
     this.camera.updateProjectionMatrix();
+  }
+
+  /** Something happened: shake the view, throw sparks or paper, and let the neighbours shout. */
+  cut(at: Vec, mine: boolean) {
+    this.shake = Math.max(this.shake, mine ? 1 : 0.15);
+    for (const s of this.spark) { s.p.set(at.x, at.y, at.z); s.v.set(Math.random() - 0.5, Math.random() - 0.35, Math.random() - 0.5).normalize().multiplyScalar(2 + Math.random() * 9); s.life = 0.35 + Math.random() * 0.6; }
+    if (mine) this.people.cheer(2.6);
+  }
+  tug() { this.handKick = 1; }
+
+  /** Drop resolution when frames come late, step by step; raise it again only when there is a lot of room. */
+  private watchSpeed(dt: number) {
+    if (this.fixed || this.time < 3) return;
+    this.counted++; this.spent += dt;
+    if (this.spent < 1.5) return;
+    const fps = this.counted / this.spent;
+    this.counted = this.spent = 0;
+    this.slow = fps < (this.tier === 'low' ? 33 : 48) ? this.slow + 1 : 0;
+    if (this.slow >= 2 && this.pixel > 0.75) { this.slow = 0; this.pixel = Math.max(0.75, this.pixel * 0.82); this.renderer.setPixelRatio(this.pixel); this.resize(); }
   }
 
   render(v: View, me: string, dt: number) {
     this.time += dt;
-    const k = 1 - Math.exp(-dt * 14); // smooth between simulation frames
-    const mine = v.flyers.find((f) => f.id === me);
-    const myX = mine?.hx ?? 0;
+    this.watchSpeed(dt);
+    this.intro = Math.min(1, this.intro + dt / 2.2);
+    const k = 1 - Math.exp(-dt * 16);
+    const mine = v.flyers.find((f) => f.id === me), base = mine ?? { hx: 0, hy: 0, hz: 0 };
+    Thread.time.value = this.time;
+    this.factory.time = this.time;
+    this.sky.update(dt, v.wind.x);
+
+    // The eye first: everything else is drawn from here.
+    const eye = V(base.hx + EYE.x, base.hy + EYE.y, base.hz + EYE.z), own = this.kites.get(me), flying = own && mine && !mine.down;
+    const rise = flying ? Math.atan2(own.pos.y - eye.y, Math.hypot(own.pos.x - eye.x, own.pos.z - eye.z)) : 0.42;
+    const pitch = Math.min(0.72, Math.max(0.03, rise - 0.36)), yaw = flying ? Math.atan2(own.pos.x - eye.x, eye.z - own.pos.z) * 0.85 : 0;
+    const ease = 1 - (1 - this.intro) ** 3, p = -0.2 + (pitch + 0.2) * ease; // the game opens on the terrace, then looks up
+    this.look.lerp(V(eye.x + Math.sin(yaw) * 40, eye.y + Math.tan(p) * 40, eye.z - Math.cos(yaw) * 40), this.intro < 1 ? 1 : 1 - Math.exp(-dt * 2.6));
+    this.shake *= Math.exp(-dt * 5);
+    const sh = this.shake * 0.05 + (mine?.contact ? 0.006 + mine.tension * 0.004 : 0);
+    this.camera.position.copy(eye).add(V(Math.sin(this.time * 0.9) * 0.012 + Math.sin(this.time * 47) * sh, Math.sin(this.time * 1.3) * 0.012 + Math.cos(this.time * 53) * sh, 0));
+    this.camera.lookAt(this.look);
+    this.camera.updateMatrixWorld();
+    const grip = this.placeHands(mine, dt);
 
     for (const o of this.kites.values()) o.seen = false;
-    for (const p of this.people.values()) p.seen = false;
+    const fliers: Parameters<People['update']>[1] = [];
     for (const f of v.flyers) {
       const isMe = f.id === me;
-      let person = this.people.get(f.id);
-      if (!person && !isMe) {
-        const group = makePerson(f.design.a);
-        const label = textSprite(f.name, 0.32);
-        label.position.y = 2.4;
-        group.add(label);
-        this.scene.add(group);
-        this.people.set(f.id, (person = { group, label, seen: true }));
+      if (!isMe) {
+        const who = [...f.id].reduce((n, c) => (n * 31 + c.charCodeAt(0)) >>> 0, 7);
+        fliers.push({ x: f.hx, y: f.hy + 0.06, z: f.hz + HAND.z - 0.3, who: who % CAST, tall: 1.76, phase: 0.6, pose: f.down ? POSE.hold : f.dheel ? POSE.release : f.power > 0.45 ? POSE.pull : POSE.hold });
       }
-      if (person) { person.seen = true; person.group.position.set(f.hx, 0.1, 0); person.group.visible = !isMe; }
-
       let o = this.kites.get(f.id);
       const key = JSON.stringify([f.design, f.kiteId, f.manjhaId, isMe]);
-      if (o && o.key !== key) { [o.group, o.line, o.tail].forEach((x) => this.drop(x)); o = undefined; }
+      if (o && o.key !== key) { this.drop(o.group, o.line, o.label); o = undefined; }
       if (!o) this.kites.set(f.id, (o = this.newKite(f, isMe)));
       o.seen = true;
-      o.group.visible = o.line.visible = o.tail.visible = !f.down;
-      const target = new THREE.Vector3(f.x, f.y, f.z);
-      if (o.pos.distanceTo(target) > 25) { o.pos.copy(target); o.trail.forEach((p) => p.copy(target)); }
-      o.pos.lerp(target, k);
+      o.group.visible = o.line.visible = !f.down;
+      if (o.label) o.label.visible = !f.down;
+      const target = V(f.x, f.y, f.z);
+      if (o.pos.distanceTo(target) > 25) o.pos.copy(target);
+      o.pos.lerp(target, isMe ? 1 - Math.exp(-dt * 24) : k);
       o.heading += Math.atan2(Math.sin(f.heading - o.heading), Math.cos(f.heading - o.heading)) * k;
       o.group.position.copy(o.pos);
-      o.group.lookAt(isMe ? this.camera.position : new THREE.Vector3(myX, 1.7, 3));
-      o.group.rotateZ(-o.heading + Math.PI * 0); // nose points where a tug will send it
-      o.face.rotation.y = Math.sin(this.time * 9 + o.pos.x) * 0.12;
+      const buzz = f.contact ? Math.sin(this.time * 61) * 0.05 : 0;
+      o.group.lookAt(isMe ? this.camera.position : V(f.hx, f.hy + 1.6, f.hz + 1));
+      o.group.rotateZ(o.heading * -1 + buzz);
+      o.group.rotateX(-0.16 + Math.min(0.3, f.tension * 0.2));
+      o.group.rotateY(Math.sin(this.time * 2.3 + f.hx) * 0.1);
+      o.hurt += ((100 - f.health) / 100 - o.hurt) * k;
+      const u = o.face.material.uniforms;
+      u.damage.value = Math.max(0, o.hurt - 0.25); u.power.value += (Math.min(1, f.power + f.vel * 0.03) - u.power.value) * k;
+      o.label?.position.copy(o.pos);
 
-      const hand = new THREE.Vector3(f.hx, HAND_Y, isMe ? 0.6 : -0.6);
-      const len = hand.distanceTo(o.pos);
-      const slack = f.dheel ? 0.09 : f.power > 0.4 ? 0.012 : 0.045;
-      const wind = v.wind.x * 0.02;
-      setPoints(o.line, (i, n) => {
-        const s = i / (n - 1), p = hand.clone().lerp(o!.pos, s);
+      const hand = isMe ? grip : V(f.hx + HAND.x, f.hy + HAND.y - 0.1, f.hz + HAND.z - 0.45), len = hand.distanceTo(o.pos), end = o.pos;
+      const slack = Math.max(0.004, 0.032 * Math.exp(-f.tension * 2.6)) * (f.contact ? 0.4 : 1), drift = v.wind.x * 0.007 * Math.exp(-f.tension * 1.5);
+      const hum = f.contact ? 0.05 : f.power > 0.5 ? 0.02 * f.power : 0, time = this.time;
+      o.line.lay((s, out) => {
         const bow = Math.sin(Math.PI * s);
-        p.y -= bow * len * slack; p.x += bow * len * wind;
-        return p;
+        out.lerpVectors(hand, end, s);
+        out.y -= bow * len * slack; out.x += bow * len * drift + (hum ? Math.sin(s * 34 - time * 70) * hum * bow : 0);
       });
-      const nose = new THREE.Vector3(0, -2.6, 0).applyQuaternion(o.group.quaternion).add(o.pos);
-      o.trail[0].copy(nose);
-      for (let i = 1; i < o.trail.length; i++) {
-        o.trail[i].y -= dt * 1.5; o.trail[i].z -= v.wind.s * dt * 2; o.trail[i].x += v.wind.x * dt * 2;
-        const d = o.trail[i].distanceTo(o.trail[i - 1]);
-        if (d > 0.28) o.trail[i].lerp(o.trail[i - 1], 1 - 0.28 / d);
-      }
-      setPoints(o.tail, (i) => o!.trail[i]);
     }
-    for (const [id, o] of this.kites) if (!o.seen) { [o.group, o.line, o.tail].forEach((x) => this.drop(x)); this.kites.delete(id); }
-    for (const [id, p] of this.people) if (!p.seen) { this.drop(p.group); this.people.delete(id); }
+    const lead = this.kites.get(me); // a small arrow ahead of our kite's nose: this is where a pull will take it
+    this.nose.visible = !!(lead && flying);
+    if (lead) { this.nose.quaternion.copy(lead.group.quaternion); this.nose.position.set(0, 1.75, 0).applyQuaternion(lead.group.quaternion).add(lead.pos); }
+    for (const [id, o] of this.kites) if (!o.seen) { this.drop(o.group, o.line, o.label); this.kites.delete(id); }
+    this.people.update(dt, fliers);
+    this.moveLoose(v, k, dt);
+    this.moveSparks(v, dt);
+    this.moveFlag(v);
+    this.moveSkyLife(dt);
+    this.renderer.render(this.scene, this.camera);
+  }
 
+  /** Both hands belong to the camera. Returns where the line leaves the fingers, in the world. */
+  private placeHands(mine: KiteView | undefined, dt: number) {
+    this.handKick *= Math.exp(-dt * 9);
+    const half = Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)), wide = half * this.camera.aspect;
+    const size = half * (this.camera.aspect < 1 ? 0.8 : 1.12), out = !!mine?.dheel, pull = this.handKick > 0.25 || !!mine?.pull;
+    const bob = Math.sin(this.time * 1.7) * 0.008 + (mine?.contact ? Math.sin(this.time * 63) * 0.004 : 0);
+    const pose = pull ? 'pull' : out ? 'release' : 'hold', { line, tail } = GRIPS[pose];
+    const gx = Math.min(wide * 0.27, 0.32) + this.handKick * 0.07 + (out ? Math.sin(this.time * 19) * 0.006 : 0), gy = -half * 0.5 + bob - this.handKick * half * 0.2 - (mine?.pull ? half * 0.06 : 0) + (out ? half * 0.05 : 0);
+    const map = this.handMaps[pose] ?? this.handMaps.hold;
+    if (map && this.hand.material.map !== map) { this.hand.material.map = map; }
+    this.hand.scale.setScalar(size);
+    this.hand.position.set(gx + size * (0.5 - 185 / 768), gy + size * (175 / 768 - 0.5), -1);
+    const fs = half * 1.3, fx = Math.min(-0.3 * wide, fs * 0.61 - wide), fy = -half * 0.38 + bob * 0.7, // the sleeve runs off the left edge of any screen
+      lean = -0.52 + (out ? Math.sin(this.time * 31) * 0.03 : -this.handKick * 0.06) + Math.sin(this.time * 1.4 + 1) * 0.006;
+    this.firki.scale.setScalar(fs); this.firki.position.set(fx, fy, -1);
+    this.firki.rotation.z = lean; // the reel leans in towards the other hand
+    const up = !mine || mine.down ? 0 : 1;
+    this.hands.position.y = (this.intro < 1 ? (this.intro - 1) * 0.9 : 0) - (1 - up) * 0.12;
+    // The line slides from the fist into the open palm and back; it does not jump.
+    const spot = ([px, py]: readonly [number, number]) => V(gx + (size * (px - 185)) / 768, gy - (size * (py - 175)) / 768 + this.hands.position.y, -1);
+    this.lineAt.lerp(this.gripTo.set(line[0], line[1]), 1 - Math.exp(-dt * 22)); this.tailAt.lerp(this.gripTo.set(tail[0], tail[1]), 1 - Math.exp(-dt * 22));
+    const grip = spot([this.lineAt.x, this.lineAt.y]).applyMatrix4(this.camera.matrixWorld), heel = spot([this.tailAt.x, this.tailAt.y]).applyMatrix4(this.camera.matrixWorld);
+    const spool = V(fx + fs * (0.245 * Math.cos(lean) - 0.111 * Math.sin(lean)), fy + fs * (0.245 * Math.sin(lean) + 0.111 * Math.cos(lean)) + this.hands.position.y, -1).applyMatrix4(this.camera.matrixWorld);
+    // From the reel to the heel of the hand. A closed fist hides the rest; over an open palm the line can be seen running.
+    this.slackLine.lay((s, o) => {
+      const open = pose === 'release', k = open ? Math.min(1, s / 0.8) : s;
+      o.lerpVectors(spool, heel, k); o.y -= Math.sin(Math.PI * k) * (out ? 0.018 + Math.sin(this.time * 40 + k * 9) * 0.003 : 0.09 + this.handKick * 0.07 + (mine?.pull ? 0.05 : 0));
+      if (open && s > 0.8) o.lerpVectors(heel, grip, (s - 0.8) / 0.2);
+    });
+    if (mine) { this.dye.value.set(manjhaById(mine.manjhaId).color); this.slackLine.material.uniforms.color.value.copy(this.dye.value); }
+    return grip;
+  }
+
+  private moveLoose(v: View, k: number, dt: number) {
     const alive = new Set(v.loose.map((l) => l.id));
     for (const l of v.loose) {
       let m = this.loose.get(l.id);
-      if (!m) { m = this.kiteMesh(l.design, 1.7); m.position.set(l.x, l.y, l.z); this.loose.set(l.id, m); this.scene.add(m); }
-      m.position.lerp(new THREE.Vector3(l.x, l.y, l.z), k);
-      m.rotation.set(Math.sin(l.t * 3) * 0.8, l.t * 1.7, Math.sin(l.t * 2) * 1.2);
+      if (!m) {
+        const face = this.factory.mesh(l.design, null, l.id), line = new Thread(14, { color: '#f4e9dc', minPx: 1, maxPx: 2, opacity: 0.8 }), pos = V(l.x, l.y, l.z);
+        const ring = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.ringMap, transparent: true, depthTest: false, sizeAttenuation: false, toneMapped: false, fog: false }));
+        ring.renderOrder = 6;
+        face.position.copy(pos);
+        face.material.uniforms.damage.value = 0.22; face.material.uniforms.power.value = 1;
+        this.loose.set(l.id, (m = { face, line, ring, pos, trail: Array.from({ length: 14 }, () => pos.clone()) }));
+        this.scene.add(face, line, ring);
+      }
+      m.pos.lerp(V(l.x, l.y, l.z), k);
+      m.face.position.copy(m.pos); m.ring.position.copy(m.pos);
+      m.ring.scale.setScalar(0.085 + Math.sin(this.time * 6) * 0.006); m.ring.material.rotation = this.time * 0.9;
+      m.face.rotation.set(Math.sin(l.t * 2.6) * 0.9 - 0.4, Math.sin(l.t * 1.7) * 0.9, l.t * 1.5 + Math.sin(l.t * 2) * 1.1);
+      m.trail[0].copy(m.pos);
+      for (let i = 1; i < m.trail.length; i++) {
+        const q = m.trail[i]; q.y -= dt * 2.2; q.x -= v.wind.x * dt * 1.5; q.z += dt * 1.2;
+        const d = q.distanceTo(m.trail[i - 1]);
+        if (d > 0.62) q.lerp(m.trail[i - 1], 1 - 0.62 / d);
+      }
+      const trail = m.trail;
+      m.line.lay((s, o) => o.copy(trail[Math.min(13, Math.round(s * 13))]));
     }
-    for (const [id, m] of this.loose) if (!alive.has(id)) { this.drop(m); this.loose.delete(id); }
+    for (const [id, m] of this.loose) if (!alive.has(id)) { this.drop(m.face, m.line, m.ring); this.loose.delete(id); }
+  }
 
+  private moveSparks(v: View, dt: number) {
     const sp = this.sparks.geometry.getAttribute('position') as THREE.BufferAttribute;
-    for (let i = 0; i < sp.count; i++) {
-      const c = v.contacts.length ? v.contacts[i % v.contacts.length] : undefined;
-      const r = Math.random() ** 2 * 1.2, a = Math.random() * 7;
-      sp.setXYZ(i, c ? c.x + Math.cos(a) * r : 0, c ? c.y + Math.sin(a) * r : -100, c ? c.z : 0);
-    }
+    let fresh = v.contacts.length ? 2 : 0;
+    this.spark.forEach((s, i) => {
+      if (s.life > 0) { s.life -= dt; s.v.y -= 7 * dt; s.p.addScaledVector(s.v, dt); }
+      else if (fresh && Math.random() < 0.6) { fresh--; const c = v.contacts[i % v.contacts.length]; s.p.set(c.x, c.y, c.z); s.v.set(Math.random() - 0.5, Math.random() - 0.2, Math.random() - 0.5).multiplyScalar(7); s.life = 0.12 + Math.random() * 0.22; }
+      else s.p.y = -500;
+      sp.setXYZ(i, s.p.x, s.p.y, s.p.z);
+    });
     sp.needsUpdate = true;
+  }
 
-    // Camera stands on our roof and turns gently after our kite.
-    this.camera.position.set(myX + 0.15, 2.15, 2.6);
-    const ko = this.kites.get(me);
-    const flying = ko && mine && !mine.down;
-    const rise = flying ? Math.atan2(ko.pos.y - 2, Math.hypot(ko.pos.x - myX, ko.pos.z)) : 0.55;
-    const pitch = Math.min(0.55, Math.max(0.24, (rise - 0.36) * 0.8));
-    const yaw = flying ? Math.atan2(ko.pos.x - myX, -ko.pos.z) * 0.8 : 0;
-    const want = new THREE.Vector3(myX + Math.sin(yaw) * 40, 2 + Math.tan(pitch) * 40, -Math.cos(yaw) * 40);
-    this.look.lerp(want, 1 - Math.exp(-dt * 2.5));
-    this.camera.lookAt(this.look);
-    this.marker.visible = !!(ko && mine && !mine.down);
-    if (ko) {
-      this.marker.quaternion.copy(ko.group.quaternion);
-      this.marker.position.set(0, 2.9, 0).applyQuaternion(ko.group.quaternion).add(ko.pos);
-    }
-
-    const forward = new THREE.Vector3(0, -0.66, -1.2).applyQuaternion(this.camera.quaternion);
-    this.spool.position.copy(this.camera.position).add(forward);
-    this.spool.quaternion.copy(this.camera.quaternion);
-    this.spool.position.y -= (mine?.power ?? 0) * 0.07;
-    this.spool.children.at(-1)!.rotation.x += dt * (mine?.dheel ? 14 : -(mine?.power ?? 0) * 8);
-
-    // The flag shows the wind that is on its way.
-    const fp = this.flag.geometry.getAttribute('position');
-    const dir = Math.atan2(v.flag.s, v.flag.x * 2);
+  /** The flag shows the wind that is on its way. */
+  private moveFlag(v: View) {
+    const fp = this.flag.geometry.getAttribute('position'), s = v.flag.s, limp = Math.max(0, 1.25 - s), dir = Math.atan2(0.45, v.flag.x || 0.2);
     for (let i = 0; i < fp.count; i++) {
-      const s = (i % 11) / 10, top = i < 11 ? 0.35 : -0.35;
-      const wave = Math.sin(this.time * (5 + v.flag.s * 5) - s * 6) * 0.14 * s;
-      fp.setXYZ(i, 3.4 + Math.cos(dir) * s * 1.1, 3.85 + top - s * s * Math.max(0, 1.4 - v.flag.s) * 0.8, -1.8 - Math.sin(dir) * s * 1.5 + wave);
+      const u = (i % 23) / 22, w = Math.floor(i / 23) / 8 - 0.5;
+      const wave = Math.sin(this.time * (4 + s * 5) - u * 7 + w) * 0.13 * u + Math.sin(this.time * (9 + s * 6) - u * 13) * 0.04 * u;
+      fp.setXYZ(i, 4.35 + Math.cos(dir) * u * 1.25 * (1 - limp * 0.4) + wave * Math.sin(dir), 3.95 - w * 0.8 * (1 - u * 0.12) - u * u * limp * 0.95 + wave * 0.25, -4.35 - Math.sin(dir) * u * 1.1 + wave);
     }
     fp.needsUpdate = true;
     this.flag.geometry.computeVertexNormals();
-    for (const b of this.birds) {
-      const u = b.userData, a = this.time * u.s + u.p;
-      b.position.set(Math.cos(a) * u.r, u.h + Math.sin(a * 3) * 2, -90 + Math.sin(a) * u.r * 0.5);
-      b.rotation.y = -a;
-      const flap = Math.sin(this.time * 7 + u.p) * 0.5;
-      b.children[0].rotation.z = flap; b.children[1].rotation.z = -flap;
-    }
-    this.renderer.render(this.scene, this.camera);
+  }
+
+  private m4 = new THREE.Matrix4();
+  private q = new THREE.Quaternion();
+  private moveSkyLife(dt: number) {
+    (this.birds.material as THREE.ShaderMaterial).uniforms.time.value += dt;
+    this.birdPath.forEach((b, i) => {
+      const a = this.time * b.s + b.p, x = Math.cos(a) * b.r, z = b.z + Math.sin(a) * b.r * 0.6;
+      this.q.copy(this.camera.quaternion).multiply(new THREE.Quaternion().setFromAxisAngle(V(0, 0, 1), Math.sin(a) * 0.5));
+      this.birds.setMatrixAt(i, this.m4.compose(V(x, b.h + Math.sin(a * 2.3) * 3, z), this.q, V(2.4, 2.4, 2.4)));
+    });
+    this.birds.instanceMatrix.needsUpdate = true;
+    if (!this.lanterns) return;
+    const { mesh, halo, at } = this.lanterns, hp = halo.geometry.getAttribute('position') as THREE.BufferAttribute, one = V(1, 1, 1);
+    at.forEach((s, i) => { for (let j = 0; j < 7; j++) {
+      const n = i * 7 + j, h = 14 + j * 4.2, sway = Math.sin(this.time * 0.5 + s.phase + j * 0.4) * (1 + j * 0.5);
+      const p = V(s.x + sway + j * 1.4, h + Math.sin(this.time * 0.8 + s.phase + j) * 0.5, s.z - j * 2.6);
+      mesh.setMatrixAt(n, this.m4.compose(p, this.q.setFromAxisAngle(V(0, 0, 1), Math.sin(this.time * 1.7 + n) * 0.16), one));
+      hp.setXYZ(n, p.x, p.y, p.z);
+    } });
+    mesh.instanceMatrix.needsUpdate = hp.needsUpdate = true;
   }
 
   dispose() {
     this.disposed = true;
+    const textures = new Set<THREE.Texture>([this.dot, this.ringMap, ...Object.values(this.handMaps)]);
     this.scene.traverse((o) => {
-      const m = (o as THREE.Mesh).material as THREE.MeshStandardMaterial | undefined;
-      m?.map?.dispose(); m?.normalMap?.dispose(); m?.roughnessMap?.dispose();
-      (o as THREE.InstancedMesh).isInstancedMesh && (o as THREE.InstancedMesh).dispose();
+      const mesh = o as THREE.Mesh;
+      mesh.geometry?.dispose();
+      for (const m of [mesh.material ?? []].flat() as (THREE.MeshStandardMaterial & { uniforms?: Record<string, THREE.IUniform> })[]) {
+        for (const x of [...Object.values(m), ...Object.values(m.uniforms ?? {}).map((u) => u.value)]) if ((x as THREE.Texture)?.isTexture) textures.add(x as THREE.Texture);
+        m.dispose();
+      }
+      if (o instanceof THREE.InstancedMesh) o.dispose();
+      if (o instanceof THREE.Light) o.dispose();
     });
-    for (const c of [...this.scene.children]) this.drop(c);
-    this.textures.forEach((t) => t.dispose());
+    textures.forEach((t) => t.dispose());
+    this.factory.dispose(); this.sky.dispose();
+    this.scene.clear();
     this.renderer.dispose();
   }
 }

@@ -2,51 +2,54 @@ import type { Lang } from './save';
 
 const en = {
   tagline: 'Fly from your own rooftop. Cross lines. Cut kites.',
-  online: 'Play online', festival: 'Festival ladder', free: 'Free flight', shop: 'Kites & manjha', design: 'Design your kite',
+  online: 'Play online', festival: 'Uttarayan Day', free: 'Free flight', shop: 'Kites & manjha', design: 'Design your kite',
   board: 'Leaderboard', settings: 'Settings', back: 'Back', name: 'Your name', start: 'Fly', terrace: 'Choose a terrace',
-  tug: 'KHENCH', dheel: 'DHEEL', coins: 'coins', buy: 'Buy', use: 'Use', using: 'In use', goal: 'Cut {n} kites', lives: 'Kites left',
+  tug: 'KHENCH', dheel: 'DHEEL', coins: 'coins', buy: 'Buy', use: 'Use', using: 'In use', goal: "Cut {n} \u00b7 loot {m}", lives: 'Kites left',
   won: 'Terrace won!', lost: 'All your kites are gone', again: 'Play again', next: 'Next terrace', menu: 'Menu', score: 'Score',
   cut: '{a} cut {b}!', loot: '{a} looted a kite!', youCut: 'KAI PO CHE!', youLost: 'Your kite is cut', pench: 'PENCH! keep your line moving',
-  connecting: 'Joining the terrace…', offline: 'Connection lost, joining again…', challenge: 'Challenge a friend', accept: 'Accept challenge',
+  connecting: 'Joining the terrace…', offline: 'Connection lost, joining again…', challenge: 'Pench Challenge', accept: 'Accept challenge',
   challengeFrom: '{a} scored {n}. Same terrace, same wind, 90 seconds. Can you beat it?', share: 'Share on WhatsApp', copy: 'Copy link', copied: 'Copied',
   rotate: 'Turn your phone sideways', full: 'Full screen', sound: 'Sound', music: 'Music', swap: 'Swap button sides', lang: 'Language',
   today: 'Today', week: 'This week', all: 'All time', everywhere: 'All terraces', empty: 'No scores yet. Cut a kite online to be first.',
   tempBoard: 'No database connected: scores reset when the server restarts.', photo: 'Photo (stays on this device)', text: 'Text on kite', remove: 'Remove photo',
   help: 'Your kite spins by itself. When its nose points where you want to go, tap KHENCH. Tap fast to dart. Hold DHEEL to let line out. Cross another line and keep yours moving to cut it.',
-  keys: 'Keyboard: Space / W to tug · S or D to hold dheel · mouse wheel to reel',
+  keys: 'Keyboard: Space / W / S to tug (hold for a steady pull) · D to hold dheel · mouse wheel to reel',
+  line: "Line", tension: "Tension", wind: "Wind", tutorial: "Learn in 30 seconds", tutTap: "Tap KHENCH (Space or left click). Each tap pulls the kite where its nose points.", tutDheel: "Hold DHEEL (D or right click). The line runs out and the wind lifts the kite.", tutSteer: "The kite turns by itself. Tap when the white arrow points UP, and climb.", tutCross: "A neighbour is coming! When the lines cross, keep tapping KHENCH. A still line gets cut.", tutLoot: "KAI PO CHE! Touch the falling kite with your line to loot it.", tutDone: "You are ready!", penchTip: "Tap fast, or let line run. Never hold still!", shortLine: "Line is short: hold DHEEL", looted: "You looted a kite! +1 kite", quality: "Picture quality", auto: "Automatic", low: "Low", medium: "Medium", high: "High", haptics: "Vibration", sticker: "Sticker", none: "None", credits: "Voices and instruments in the music are adapted from VocalSet, Raga Ornamentation Detection, Tabla strokes, GuitarSet, TinySOL and other open recordings, CC BY 4.0.", localCoins: "No database connected: coins are kept only on this device.", bots: "{n} neighbours", players: "up to 10 players",
 };
 export type Key = keyof typeof en;
 
 const hi: Record<Key, string> = {
   tagline: 'अपनी छत से पतंग उड़ाओ। पेंच लड़ाओ। पतंग काटो।',
-  online: 'ऑनलाइन खेलो', festival: 'त्योहार की सीढ़ी', free: 'खुली उड़ान', shop: 'पतंग और मांझा', design: 'अपनी पतंग बनाओ',
+  online: 'ऑनलाइन खेलो', festival: 'उत्तरायण का दिन', free: 'खुली उड़ान', shop: 'पतंग और मांझा', design: 'अपनी पतंग बनाओ',
   board: 'लीडरबोर्ड', settings: 'सेटिंग', back: 'वापस', name: 'आपका नाम', start: 'उड़ाओ', terrace: 'छत चुनो',
-  tug: 'खींच', dheel: 'ढील', coins: 'सिक्के', buy: 'खरीदो', use: 'चुनो', using: 'चुना हुआ', goal: '{n} पतंग काटो', lives: 'बची पतंगें',
+  tug: 'खींच', dheel: 'ढील', coins: 'सिक्के', buy: 'खरीदो', use: 'चुनो', using: 'चुना हुआ', goal: "{n} काटो · {m} लूटो", lives: 'बची पतंगें',
   won: 'छत जीत ली!', lost: 'आपकी सारी पतंगें कट गईं', again: 'फिर खेलो', next: 'अगली छत', menu: 'मेन्यू', score: 'स्कोर',
   cut: '{a} ने {b} की पतंग काटी!', loot: '{a} ने पतंग लूटी!', youCut: 'वो काटा!', youLost: 'आपकी पतंग कट गई', pench: 'पेंच! डोर चलाते रहो',
-  connecting: 'छत पर पहुँच रहे हैं…', offline: 'कनेक्शन टूटा, फिर जुड़ रहे हैं…', challenge: 'दोस्त को चुनौती दो', accept: 'चुनौती स्वीकार करो',
+  connecting: 'छत पर पहुँच रहे हैं…', offline: 'कनेक्शन टूटा, फिर जुड़ रहे हैं…', challenge: 'पेंच चैलेंज', accept: 'चुनौती स्वीकार करो',
   challengeFrom: '{a} ने {n} अंक बनाए। वही छत, वही हवा, 90 सेकंड। हरा सकते हो?', share: 'WhatsApp पर भेजो', copy: 'लिंक कॉपी करो', copied: 'कॉपी हुआ',
   rotate: 'फ़ोन आड़ा करो', full: 'फ़ुल स्क्रीन', sound: 'आवाज़', music: 'संगीत', swap: 'बटन की जगह बदलो', lang: 'भाषा',
   today: 'आज', week: 'इस हफ़्ते', all: 'अब तक', everywhere: 'सभी छतें', empty: 'अभी कोई स्कोर नहीं। ऑनलाइन पतंग काटकर पहले बनो।',
   tempBoard: 'डेटाबेस नहीं जुड़ा: सर्वर दोबारा चालू होने पर स्कोर मिट जाएंगे।', photo: 'फ़ोटो (इसी फ़ोन में रहेगी)', text: 'पतंग पर लिखो', remove: 'फ़ोटो हटाओ',
   help: 'पतंग खुद घूमती है। जब नोक सही दिशा में हो, खींच दबाओ। तेज़ दबाने से पतंग झपटती है। डोर छोड़ने के लिए ढील दबाए रखो। दूसरी डोर से पेंच लड़ाओ और अपनी डोर चलाते रहो।',
-  keys: 'कीबोर्ड: Space / W खींच · S या D ढील · माउस व्हील से डोर',
+  keys: 'कीबोर्ड: Space / W / S खींच · D ढील · माउस व्हील से डोर',
+  line: "डोर", tension: "खिंचाव", wind: "हवा", tutorial: "30 सेकंड में सीखो", tutTap: "खींच दबाओ (Space या बायाँ क्लिक)। पतंग अपनी नोक की ओर जाएगी।", tutDheel: "ढील दबाए रखो (D या दायाँ क्लिक)। डोर छूटेगी और हवा पतंग को उठाएगी।", tutSteer: "पतंग खुद घूमती है। जब सफ़ेद तीर ऊपर हो तब खींचो और ऊपर जाओ।", tutCross: "पड़ोसी आ रहा है! डोर मिलते ही खींच दबाते रहो। रुकी हुई डोर कट जाती है।", tutLoot: "वो काटा! गिरती पतंग को अपनी डोर से छूकर लूट लो।", tutDone: "आप तैयार हो!", penchTip: "तेज़ खींचो या ढील दो। रुको मत!", shortLine: "डोर छोटी है: ढील दो", looted: "पतंग लूटी! +1 पतंग", quality: "तस्वीर की गुणवत्ता", auto: "अपने आप", low: "कम", medium: "मध्यम", high: "उच्च", haptics: "कंपन", sticker: "स्टिकर", none: "कोई नहीं", localCoins: "डेटाबेस नहीं जुड़ा: सिक्के सिर्फ़ इसी फ़ोन में रहेंगे।", bots: "{n} पड़ोसी", players: "10 खिलाड़ी तक", credits: "Voices and instruments in the music are adapted from VocalSet, Raga Ornamentation Detection, Tabla strokes, GuitarSet, TinySOL and other open recordings, CC BY 4.0.",
 };
 
 const gu: Record<Key, string> = {
   tagline: 'તમારા ધાબેથી પતંગ ચગાવો. પેચ લડાવો. પતંગ કાપો.',
-  online: 'ઓનલાઇન રમો', festival: 'તહેવારની સીડી', free: 'ખુલ્લી ઉડાન', shop: 'પતંગ અને માંજો', design: 'તમારો પતંગ બનાવો',
+  online: 'ઓનલાઇન રમો', festival: 'ઉત્તરાયણનો દિવસ', free: 'ખુલ્લી ઉડાન', shop: 'પતંગ અને માંજો', design: 'તમારો પતંગ બનાવો',
   board: 'લીડરબોર્ડ', settings: 'સેટિંગ', back: 'પાછા', name: 'તમારું નામ', start: 'ચગાવો', terrace: 'ધાબું પસંદ કરો',
-  tug: 'ખેંચ', dheel: 'ઢીલ', coins: 'સિક્કા', buy: 'ખરીદો', use: 'પસંદ કરો', using: 'પસંદ છે', goal: '{n} પતંગ કાપો', lives: 'બાકી પતંગ',
+  tug: 'ખેંચ', dheel: 'ઢીલ', coins: 'સિક્કા', buy: 'ખરીદો', use: 'પસંદ કરો', using: 'પસંદ છે', goal: "{n} કાપો · {m} લૂંટો", lives: 'બાકી પતંગ',
   won: 'ધાબું જીત્યા!', lost: 'તમારા બધા પતંગ કપાઈ ગયા', again: 'ફરી રમો', next: 'આગળનું ધાબું', menu: 'મેનુ', score: 'સ્કોર',
   cut: '{a} એ {b} નો પતંગ કાપ્યો!', loot: '{a} એ પતંગ લૂંટ્યો!', youCut: 'કાપ્યો છે!', youLost: 'તમારો પતંગ કપાયો', pench: 'પેચ! દોરી ચાલુ રાખો',
-  connecting: 'ધાબે પહોંચી રહ્યા છીએ…', offline: 'કનેક્શન તૂટ્યું, ફરી જોડાઈએ છીએ…', challenge: 'મિત્રને પડકાર આપો', accept: 'પડકાર સ્વીકારો',
+  connecting: 'ધાબે પહોંચી રહ્યા છીએ…', offline: 'કનેક્શન તૂટ્યું, ફરી જોડાઈએ છીએ…', challenge: 'પેચ ચેલેન્જ', accept: 'પડકાર સ્વીકારો',
   challengeFrom: '{a} ના {n} પોઇન્ટ. એ જ ધાબું, એ જ પવન, 90 સેકન્ડ. હરાવી શકશો?', share: 'WhatsApp પર મોકલો', copy: 'લિંક કૉપિ કરો', copied: 'કૉપિ થઈ',
   rotate: 'ફોન આડો કરો', full: 'ફુલ સ્ક્રીન', sound: 'અવાજ', music: 'સંગીત', swap: 'બટનની બાજુ બદલો', lang: 'ભાષા',
   today: 'આજે', week: 'આ અઠવાડિયે', all: 'અત્યાર સુધી', everywhere: 'બધાં ધાબાં', empty: 'હજી કોઈ સ્કોર નથી. ઓનલાઇન પતંગ કાપીને પહેલા બનો.',
   tempBoard: 'ડેટાબેઝ જોડાયો નથી: સર્વર ફરી ચાલુ થતાં સ્કોર ભૂંસાઈ જશે.', photo: 'ફોટો (આ ફોનમાં જ રહેશે)', text: 'પતંગ પર લખાણ', remove: 'ફોટો કાઢો',
   help: 'પતંગ જાતે ફરે છે. અણી સાચી દિશામાં હોય ત્યારે ખેંચ દબાવો. ઝડપથી દબાવો તો પતંગ ઝપટે. દોરી છોડવા ઢીલ દબાવી રાખો. બીજી દોરી સાથે પેચ લડાવો અને તમારી દોરી ચાલુ રાખો.',
-  keys: 'કીબોર્ડ: Space / W ખેંચ · S અથવા D ઢીલ · માઉસ વ્હીલથી દોરી',
+  keys: 'કીબોર્ડ: Space / W / S ખેંચ · D ઢીલ · માઉસ વ્હીલથી દોરી',
+  line: "દોરી", tension: "ખેંચાણ", wind: "પવન", tutorial: "30 સેકન્ડમાં શીખો", tutTap: "ખેંચ દબાવો (Space અથવા ડાબું ક્લિક). પતંગ અણીની દિશામાં જશે.", tutDheel: "ઢીલ દબાવી રાખો (D અથવા જમણું ક્લિક). દોરી છૂટશે અને પવન પતંગને ઊંચકશે.", tutSteer: "પતંગ જાતે ફરે છે. સફેદ તીર ઉપર હોય ત્યારે ખેંચો અને ઉપર જાઓ.", tutCross: "પડોશી આવે છે! દોરી મળે એટલે ખેંચ દબાવતા રહો. સ્થિર દોરી કપાઈ જાય છે.", tutLoot: "કાપ્યો છે! પડતા પતંગને તમારી દોરીથી અડીને લૂંટી લો.", tutDone: "તમે તૈયાર છો!", penchTip: "ઝડપથી ખેંચો અથવા ઢીલ આપો. અટકશો નહીં!", shortLine: "દોરી ટૂંકી છે: ઢીલ આપો", looted: "પતંગ લૂંટ્યો! +1 પતંગ", quality: "ચિત્રની ગુણવત્તા", auto: "આપમેળે", low: "ઓછી", medium: "મધ્યમ", high: "ઊંચી", haptics: "કંપન", sticker: "સ્ટિકર", none: "કોઈ નહીં", localCoins: "ડેટાબેઝ જોડાયો નથી: સિક્કા ફક્ત આ ફોનમાં રહેશે.", bots: "{n} પડોશી", players: "10 ખેલાડી સુધી", credits: "Voices and instruments in the music are adapted from VocalSet, Raga Ornamentation Detection, Tabla strokes, GuitarSet, TinySOL and other open recordings, CC BY 4.0.",
 };
 
 const all: Record<Lang, Record<Key, string>> = { en, hi, gu };

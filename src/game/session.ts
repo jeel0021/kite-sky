@@ -1,11 +1,13 @@
 // Where the sky comes from: a simulation in this tab, or the online terrace.
 import { TERRACES, type Terrace } from './data';
-import { addBot, addFlyer, applyInput, createWorld, drainEvents, step, view, type Ev, type Input, type Profile, type View } from './sim';
+import { addBot, addFlyer, applyInput, applyTo, createWorld, drainEvents, fly, kitePos, step, view, type Ev, type Flyer, type Input, type KiteView, type Profile, type View, type World } from './sim';
 
 export type Session = {
   id: string;
   status: 'connecting' | 'live' | 'offline';
   view: View | null;
+  /** only for games in this tab */
+  world?: World;
   send(input: Input): void;
   /** Advance and return what happened since the last call. */
   update(dt: number): Ev[];
@@ -19,7 +21,7 @@ export function localSession(terrace: Terrace, profile: Profile, o: { seed: numb
   else for (let i = 0; i < o.bots; i++) addBot(world, o.skill ?? terrace.skill);
   let acc = 0;
   const s: Session = {
-    id: 'me', status: 'live', view: view(world),
+    id: 'me', status: 'live', view: view(world), world,
     send: (input) => applyInput(world, 'me', input),
     update(dt) {
       acc = Math.min(0.25, acc + dt);
@@ -32,33 +34,116 @@ export function localSession(terrace: Terrace, profile: Profile, o: { seed: numb
   return s;
 }
 
+const LAG = 0.11; // other people's kites are shown this many seconds late, between two pictures we already have
+const RENEW = 270_000; // Vercel ends a connection after five minutes: we move to a new one before that
+const mix = (a: number, b: number, k: number) => a + (b - a) * k;
+const turn = (a: number, b: number, k: number) => a + Math.atan2(Math.sin(b - a), Math.cos(b - a)) * k;
+
+/** Our own kite, flown ahead of the server's answer. */
+class Prediction {
+  private f: Flyer | null = null;
+  private past: { input: Input; dt: number }[] = [];
+  private seq = 0;
+
+  send(input: Input): Input {
+    const sent = { ...input, seq: ++this.seq };
+    this.past.push({ input: sent, dt: 0 });
+    if (this.past.length > 120) this.past.shift();
+    if (this.f) applyTo(this.f, sent);
+    return sent;
+  }
+  /** Start again from what the server knows and repeat what it has not heard yet. */
+  correct(k: KiteView, wind: View['wind']) {
+    const old = this.f;
+    const f = { ...(old ?? { sinceTug: 9, budget: 3, grace: 0 }), ...k, x: k.hx, y: k.hy, z: k.hz, down: k.down ? 1 : 0 } as unknown as Flyer;
+    while (this.past.length && this.past[0].input.seq! <= k.ack) this.past.shift();
+    for (const p of this.past) { applyTo(f, p.input); if (p.dt) fly(f, wind, p.dt); }
+    if (old && !k.down && Math.abs(old.az - f.az) < 0.35 && Math.abs(old.el - f.el) < 0.35) {
+      f.az = mix(old.az, f.az, 0.25); f.el = mix(old.el, f.el, 0.25); f.len = mix(old.len, f.len, 0.25); f.heading = turn(old.heading, f.heading, 0.25);
+    }
+    this.f = f;
+  }
+  apply(k: KiteView, wind: View['wind'], dt: number): KiteView {
+    const f = this.f;
+    if (!f || k.down) return k;
+    f.contact = k.contact;
+    fly(f, wind, dt);
+    const last = this.past.at(-1);
+    if (last) last.dt += dt;
+    return { ...k, ...kitePos(f), heading: f.heading, len: f.len, power: f.power, tension: f.tension, slide: f.slide, dheel: f.dheel, pull: f.pull, vel: f.vel, el: f.el, az: f.az };
+  }
+}
+
 export function onlineSession(terrace: number, profile: Profile, secret: string): Session {
   const tab = Math.random().toString(36).slice(2, 10);
   let ws: WebSocket, closed = false, delay = 500, events: Ev[] = [];
-  let retry: ReturnType<typeof setTimeout>, heard = 0;
+  let retry: ReturnType<typeof setTimeout>, renew: ReturnType<typeof setTimeout>, heard = 0;
+  let shots: View[] = [], clock = 0; // `clock` is our estimate of the server's time
+  const mine = new Prediction();
   const s: Session = {
     id: '', status: 'connecting', view: null,
-    send(input) { if (ws.readyState === WebSocket.OPEN && s.id) ws.send(JSON.stringify({ type: 'input', ...input })); },
-    update() { const e = events; events = []; return e; },
-    close() { closed = true; clearTimeout(retry); clearInterval(ping); ws.close(); },
+    send(input) {
+      if (ws.readyState !== WebSocket.OPEN || !s.id) return;
+      ws.send(JSON.stringify({ type: 'input', ...mine.send(input) }));
+    },
+    update(dt) {
+      const last = shots.at(-1);
+      if (last) {
+        clock += dt;
+        clock = Math.abs(last.t - clock) > 1 ? last.t : clock + (last.t - clock) * 0.04;
+        s.view = between(clock - LAG, last);
+        s.view.flyers = s.view.flyers.map((f) => (f.id === s.id ? mine.apply(last.flyers.find((x) => x.id === f.id) ?? f, last.wind, dt) : f));
+      }
+      const e = events; events = []; return e;
+    },
+    close() {
+      closed = true;
+      clearTimeout(retry); clearTimeout(renew); clearInterval(ping);
+      if (ws.readyState === WebSocket.OPEN) ws.send('{"type":"bye"}');
+      ws.close();
+    },
   };
-  function connect() {
-    ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/api/ws`);
+  function between(t: number, last: View): View {
+    const i = shots.findIndex((v) => v.t > t), b = i < 0 ? last : shots[i], a = shots[Math.max(0, (i < 0 ? shots.length : i) - 1)];
+    const k = b.t > a.t ? Math.min(1, Math.max(0, (t - a.t) / (b.t - a.t))) : 1;
+    const flyers = last.flyers.map((n) => {
+      const p = a.flyers.find((f) => f.id === n.id), q = b.flyers.find((f) => f.id === n.id);
+      return !p || !q || p.down !== q.down ? (q ?? n) : { ...q, x: mix(p.x, q.x, k), y: mix(p.y, q.y, k), z: mix(p.z, q.z, k), heading: turn(p.heading, q.heading, k), len: mix(p.len, q.len, k) };
+    });
+    const loose = last.loose.map((n) => { const p = a.loose.find((l) => l.id === n.id), q = b.loose.find((l) => l.id === n.id); return p && q ? { ...q, x: mix(p.x, q.x, k), y: mix(p.y, q.y, k), z: mix(p.z, q.z, k), t: mix(p.t, q.t, k) } : n; });
+    return { ...last, flyers, loose };
+  }
+  /** Open a connection. A renewal keeps the old one until the new one has shown its first picture. */
+  function connect(old?: WebSocket) {
+    const next = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/api/ws`);
+    if (!old) ws = next;
     heard = Date.now();
-    ws.onopen = () => ws.send(JSON.stringify({ type: 'join', terrace: TERRACES[terrace].id, secret, tab, ...profile, design: { ...profile.design, photo: undefined } }));
-    ws.onmessage = (e) => {
+    next.onopen = () => next.send(JSON.stringify({ type: 'join', terrace: TERRACES[terrace].id, secret, tab, ...profile, design: { ...profile.design, photo: undefined } }));
+    next.onmessage = (e) => {
       const m = JSON.parse(e.data);
-      heard = Date.now();
+      if (next === ws || m.type === 'state') heard = Date.now();
       if (m.type === 'welcome') s.id = m.id;
-      if (m.type === 'state') { s.view = m.view; s.status = 'live'; delay = 500; events.push(...m.events); }
+      if (m.type !== 'state') return;
+      if (next !== ws) { if (!old) return; const was = ws; ws = next; was.onclose = null; was.onmessage = null; was.close(); }
+      const v = m.view as View;
+      if (shots.length && v.t < shots.at(-1)!.t - 2) shots = [];
+      shots.push(v);
+      if (shots.length > 12) shots.shift();
+      const me = v.flyers.find((f) => f.id === s.id);
+      if (me) mine.correct(me, v.wind);
+      s.status = 'live'; delay = 500;
+      events.push(...m.events);
     };
-    // Vercel ends long connections; we simply join again and keep the same kite.
-    ws.onclose = () => {
-      if (closed) return;
+    // When a connection breaks we join again and keep the same kite and score.
+    next.onclose = () => {
+      if (closed || next !== ws) return;
       s.status = 'offline';
+      clearTimeout(renew);
       retry = setTimeout(connect, delay);
       delay = Math.min(8000, delay * 2);
     };
+    clearTimeout(renew);
+    renew = setTimeout(() => connect(ws), RENEW);
   }
   connect();
   const ping = setInterval(() => {

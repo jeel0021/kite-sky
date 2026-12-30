@@ -5,6 +5,8 @@ import Redis from 'ioredis';
 
 export type Range = 'today' | 'week' | 'all';
 export type Score = { name: string; points: number };
+export type Wallet = { coins: number; items: string[]; unlocked: number };
+export const FIRST_COINS = 50, FREE_ITEMS = ['gulab', 'gulabi'];
 export interface Store {
   shared: boolean;
   members(room: string): Promise<Record<string, string>>;
@@ -19,6 +21,14 @@ export interface Store {
   setCheckpoint(room: string, value: string): Promise<void>;
   addScore(pid: string, name: string, terrace: number, points: number): Promise<void>;
   top(range: Range, terrace: number | null): Promise<Score[]>;
+  wallet(pid: string): Promise<Wallet>;
+  pay(pid: string, coins: number): Promise<void>;
+  /** False when there are not enough coins. */
+  buy(pid: string, item: string, price: number): Promise<boolean>;
+  unlock(pid: string, terrace: number): Promise<void>;
+  /** A run ticket: written when a solo game starts, taken once when it ends. */
+  putRun(id: string, value: string): Promise<void>;
+  takeRun(id: string): Promise<string | null>;
 }
 
 const DAY = 86_400_000, IST = 19_800_000;
@@ -33,7 +43,9 @@ const scoreKeys = (terrace: number) =>
 
 function memoryStore(): Store {
   const members = new Map<string, Record<string, string>>(), locks = new Map<string, string>();
-  const subs = new Map<string, Set<(m: string) => void>>(), checkpoints = new Map<string, string>();
+  const subs = new Map<string, Set<(m: string) => void>>(), checkpoints = new Map<string, { v: string; at: number }>();
+  const wallets = new Map<string, Wallet>(), runs = new Map<string, string>();
+  const open = (pid: string) => { let w = wallets.get(pid); if (!w) wallets.set(pid, (w = { coins: FIRST_COINS, items: [...FREE_ITEMS], unlocked: 0 })); return w; };
   const boards = new Map<string, Map<string, number>>(), names = new Map<string, string>();
   return {
     shared: false,
@@ -44,8 +56,8 @@ function memoryStore(): Store {
     release: async (room, owner) => { if (locks.get(room) === owner) locks.delete(room); },
     publish: async (ch, m) => { for (const fn of subs.get(ch) ?? []) fn(m); },
     subscribe: async (ch, fn) => { const s = subs.get(ch) ?? new Set(); subs.set(ch, s.add(fn)); return () => { s.delete(fn); }; },
-    getCheckpoint: async (room) => checkpoints.get(room) ?? null,
-    setCheckpoint: async (room, v) => { checkpoints.set(room, v); },
+    getCheckpoint: async (room) => { const c = checkpoints.get(room); return c && Date.now() - c.at < 30_000 ? c.v : null; },
+    setCheckpoint: async (room, v) => { checkpoints.set(room, { v, at: Date.now() }); },
     addScore: async (pid, name, terrace, points) => {
       names.set(pid, name);
       for (const { key } of scoreKeys(terrace)) {
@@ -55,6 +67,12 @@ function memoryStore(): Store {
     },
     top: async (range, terrace) =>
       [...(boards.get(boardKey(range, terrace)) ?? [])].sort((a, b) => b[1] - a[1]).slice(0, 20).map(([pid, points]) => ({ name: names.get(pid)!, points })),
+    wallet: async (pid) => structuredClone(open(pid)),
+    pay: async (pid, coins) => { open(pid).coins += Math.round(coins); },
+    buy: async (pid, item, price) => { const w = open(pid); if (w.items.includes(item)) return true; if (w.coins < price) return false; w.coins -= price; w.items.push(item); return true; },
+    unlock: async (pid, terrace) => { const w = open(pid); w.unlocked = Math.max(w.unlocked, terrace); },
+    putRun: async (id, v) => { runs.set(id, v); if (runs.size > 5000) runs.delete(runs.keys().next().value!); },
+    takeRun: async (id) => { const v = runs.get(id) ?? null; runs.delete(id); return v; },
   };
 }
 
@@ -68,6 +86,10 @@ function redisStore(url: string): Store {
   const LEAD = `local v = redis.call('get', KEYS[1])
     if not v or v == ARGV[1] then redis.call('set', KEYS[1], ARGV[1], 'PX', 3000) return 1 end return 0`;
   const RELEASE = `if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) end return 0`;
+  const BUY = `if redis.call('sismember', KEYS[2], ARGV[1]) == 1 then return 1 end
+    if tonumber(redis.call('hget', KEYS[1], 'coins') or '0') + ARGV[3] < tonumber(ARGV[2]) then return 0 end
+    redis.call('hincrby', KEYS[1], 'coins', -ARGV[2]) redis.call('sadd', KEYS[2], ARGV[1]) return 1`;
+  const UNLOCK = `if tonumber(redis.call('hget', KEYS[1], 'unlocked') or '0') < tonumber(ARGV[1]) then redis.call('hset', KEYS[1], 'unlocked', ARGV[1]) end return 1`;
   return {
     shared: true,
     members: (room) => redis.hgetall(`m:${room}`),
@@ -99,11 +121,21 @@ function redisStore(url: string): Store {
       const names = await redis.hmget('board:names', ...pids);
       return pids.map((_, i) => ({ name: names[i] ?? '?', points: Number(flat[i * 2 + 1]) }));
     },
+    wallet: async (pid) => {
+      const [h, items] = await Promise.all([redis.hgetall(`w:${pid}`), redis.smembers(`wi:${pid}`)]);
+      return { coins: FIRST_COINS + Number(h.coins ?? 0), items: [...FREE_ITEMS, ...items], unlocked: Number(h.unlocked ?? 0) };
+    },
+    pay: async (pid, coins) => { await redis.hincrby(`w:${pid}`, 'coins', Math.round(coins)); },
+    buy: async (pid, item, price) => FREE_ITEMS.includes(item) || (await redis.eval(BUY, 2, `w:${pid}`, `wi:${pid}`, item, price, FIRST_COINS)) === 1,
+    unlock: async (pid, terrace) => { await redis.eval(UNLOCK, 1, `w:${pid}`, terrace); },
+    putRun: async (id, v) => { await redis.set(`run:${id}`, v, 'EX', 1800); },
+    takeRun: (id) => redis.getdel(`run:${id}`),
   };
 }
 
 const g = globalThis as { __manjha?: { store: Store; instance: string } };
 export function shared() {
-  const url = process.env.REDIS_URL ?? process.env.KV_URL;
+  const url = process.env.REDIS_URL || process.env.KV_URL;
+  if (!url && !g.__manjha) console.warn('Manjha Sky: REDIS_URL or KV_URL is not set. Scores and coins are NOT saved, and players on different server instances cannot meet.');
   return (g.__manjha ??= { store: url ? redisStore(url) : memoryStore(), instance: randomUUID().slice(0, 8) });
 }
