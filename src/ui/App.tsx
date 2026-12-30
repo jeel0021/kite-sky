@@ -44,7 +44,7 @@ export default function App() {
   const bars = useBars(), t = useMemo(() => translator(save.lang), [save.lang]);
   const update = (patch: Partial<Save> | ((s: Save) => Partial<Save>)) => setSave((s) => ({ ...s, ...(typeof patch === 'function' ? patch(s) : patch) }));
   useEffect(() => storeSave(save), [save]);
-  useEffect(() => setLevels(levelsOf(save)), [save.musicVol, save.fxVol, save.voiceVol, save.memes, save.lang]);
+  useEffect(() => setLevels(levelsOf(save)), [save.musicVol, save.fxVol, save.voiceVol, save.memeMode, save.lang]);
   useEffect(() => { document.documentElement.lang = save.lang; }, [save.lang]);
 
   const server = useRef<Wallet | null>(null), runId = useRef<string | undefined>(undefined);
@@ -192,7 +192,7 @@ export default function App() {
             <label key={k} className="set">{t(name)}<input type="range" min={0} max={1} step={0.05} value={save[k]} onChange={(e) => update({ [k]: Number(e.target.value) })} /></label>
           ))}
           <div className="set">{t('memes')}<span className="chips">
-            {(['off', 'normal', 'full'] as const).map((m) => <button key={m} className={save.memes === m ? 'primary' : ''} aria-pressed={save.memes === m} onClick={() => update({ memes: m })}>{t(`meme_${m}`)}</button>)}
+            {(['off', 'normal', 'full'] as const).map((m) => <button key={m} className={save.memeMode === m ? 'primary' : ''} aria-pressed={save.memeMode === m} onClick={() => update({ memeMode: m })}>{t(`meme_${m}`)}</button>)}
           </span></div>
           {(['haptics', 'swap'] as const).map((k) => (
             <label key={k} className="set">{t(k)}<input type="checkbox" checked={save[k]} onChange={(e) => update({ [k]: e.target.checked })} /></label>
@@ -205,6 +205,7 @@ export default function App() {
           <button onClick={() => start({ kind: 'tutorial', terrace: 0 })}>{t('tutorial')}</button>
           {bars === 'home' ? <p className="small">{t('addHome')}</p> : <button onClick={toggleFull}>{t('full')}</button>}
           <p className="small">{t('keys')}</p>
+          <a className="button" href="/sounds">♪ {t('allSounds')}</a>
           <p className="small">{t('credits')}</p>
         </section>
       )}
