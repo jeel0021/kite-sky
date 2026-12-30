@@ -1,12 +1,14 @@
 """Picks the best take of every line and makes the file the game ships.   python finish.py WORK_DIR OUT_DIR [file ...]
-A speech recogniser listens to each take and the one closest to the script wins; then trim, pitch, loudness, AAC."""
+A speech recogniser listens to each take and the one closest to the script wins; then trim, pitch, loudness, AAC.
+With PACE=1 there is no recogniser: the take spoken at the most natural speed wins, and odd ones are reported."""
 import csv, glob, json, os, re, subprocess, sys, unicodedata
 from difflib import SequenceMatcher
-import numpy as np, mlx_whisper
+import numpy as np
 from synth import SR, write, filt, read, env
 from voices import CAST
 work, out, *only = sys.argv[1:]
-here = os.path.dirname(os.path.abspath(__file__)); EAR = 'mlx-community/whisper-large-v3-turbo-q4'
+here = os.path.dirname(os.path.abspath(__file__)); EAR = 'mlx-community/whisper-large-v3-turbo-q4'; PACE = bool(os.environ.get('PACE'))
+if not PACE: import mlx_whisper
 # Hindi and Gujarati letters sit in the same order in Unicode, so both can be compared as one script, by consonants mostly.
 def plain(s):
     s = ''.join(chr(ord(c) - 0x180) if 0x0A80 <= ord(c) < 0x0B00 else c for c in unicodedata.normalize('NFC', s))
@@ -29,8 +31,11 @@ for r in csv.DictReader(open(f'{here}/lines.tsv', encoding='utf8'), delimiter='\
     best = None
     for t in takes:
         x = trim(read(t)); secs = len(x) / SR
-        said = mlx_whisper.transcribe(np.interp(np.arange(0, len(x), SR / 16000), np.arange(len(x)), filt(x, 'lowpass', 7500)).astype('float32'), path_or_hf_repo=EAR, language='gu' if r['lang'] == 'gu' else 'hi', condition_on_previous_text=False, temperature=0.0)['text']
-        match = SequenceMatcher(None, plain(r['say']), plain(said)).ratio(); fair = min(1, 2.7 / max(secs, .1)); score = match * fair ** .7
+        if PACE: said = ''; match = 1 / (1 + abs(np.log(secs / (.35 + .085 * len(plain(r['say']))))))
+        else:
+            said = mlx_whisper.transcribe(np.interp(np.arange(0, len(x), SR / 16000), np.arange(len(x)), filt(x, 'lowpass', 7500)).astype('float32'), path_or_hf_repo=EAR, language='gu' if r['lang'] == 'gu' else 'hi', condition_on_previous_text=False, temperature=0.0)['text']
+            match = SequenceMatcher(None, plain(r['say']), plain(said)).ratio()
+        fair = min(1, 2.7 / max(secs, .1)); score = match * fair ** .7
         if best is None or score > best[0]: best = (score, match, x, said, os.path.basename(t))
     _, _, _, pitch, speed = CAST[r['voice'].strip('*')]; score, match, x, said, name = best
     speed *= min(1.3, max(1, len(x) / SR / speed / 2.45)); x = bend(x, pitch, speed); x = filt(x, 'highpass', 110); x = x + 0.35 * filt(x, 'bandpass', [1800, 5200])

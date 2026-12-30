@@ -42,7 +42,7 @@ The wind, the reel, the flutter of paper, the rasp of a pench and the distant cr
 
 - **Source:** new recordings made for this game with [Indic Parler-TTS](https://huggingface.co/ai4bharat/indic-parler-tts) by AI4Bharat and Hugging Face, by `scripts/memes/voices.py`.
 - **License of the tool:** [Apache 2.0](https://www.apache.org/licenses/LICENSE-2.0), which allows use in a public and commercial game.
-- **Voices:** the model's own published speakers (Rohit, Aman, Divya, Rani, Yash and Neha), moved in pitch. No real person is imitated or cloned.
+- **Voices:** the model's own published speakers (Rohit, Aman, Rani, Yash and Neha), moved in pitch. No real person is imitated or cloned.
 - **Words:** written for this game: `scripts/memes/lines.tsv`. To replace a line with your own recording, save it under the same file name.
 
 | File | Event | Line |

@@ -7,9 +7,9 @@ here = os.path.dirname(os.path.abspath(__file__))
 CAST = {
   'm': ('Rohit', 'Yash', 'an excited, loud and very expressive tone, shouting with joy, at a fast pace', 1, 1.08),
   'u': ('Aman', 'Yash', 'a deep, loud, dramatic and very expressive tone, with a lot of energy, at a moderate pace', -2.5, 1.0),
-  'f': ('Divya', 'Neha', 'a cheerful, loud, playful and very expressive tone, at a fast pace', 0.5, 1.06),
+  'f': ('Rani', 'Neha', 'a cheerful, loud, playful and very expressive tone, at a fast pace', 0.5, 1.06),
   'a': ('Rani', 'Neha', 'a loud, annoyed and very expressive tone, calling out to somebody far away, at a moderate pace', -1.5, 1.04),
-  'k': ('Divya', 'Neha', 'a very high pitched, loud, excited and very expressive tone, at a fast pace', 4.5, 1.1),
+  'k': ('Rani', 'Neha', 'a very high pitched, loud, excited and very expressive tone, at a fast pace', 4.5, 1.1),
 }
 TAKES, BATCH, SEED = 2, 4, int(os.environ.get('SEED', 1))
 def main():
