@@ -1,6 +1,7 @@
 // Coins, kites, manjha and unlocked terraces. The server decides; the browser only shows them.
 import { createHash, randomUUID } from 'node:crypto';
 import { KITES, MANJHAS, TERRACES } from '@/game/data';
+import { nameFor } from '@/server/names';
 import { shared } from '@/server/store';
 
 export const dynamic = 'force-dynamic';
@@ -22,7 +23,8 @@ export async function POST(req: Request) {
   const pid = createHash('sha256').update(m.secret).digest('hex').slice(0, 16), { store } = shared();
   if (tooMany(pid)) return new Response(null, { status: 429 });
 
-  let run: string | undefined, earned = 0, ok = true;
+  let run: string | undefined, name: string | undefined, earned = 0, ok = true;
+  if (m.op === 'get' && typeof m.name === 'string') name = await nameFor(store, pid, m.name);
   if (m.op === 'buy') {
     const item = [...KITES, ...MANJHAS].find((x) => x.id === m.item);
     ok = !!item && (await store.buy(pid, item.id, item.price));
@@ -41,5 +43,5 @@ export async function POST(req: Request) {
       if (m.won === true && cuts >= t.goal && loots >= t.loots && was.terrace <= (await store.wallet(pid)).unlocked) await store.unlock(pid, Math.min(TERRACES.length - 1, was.terrace + 1));
     } else ok = false;
   }
-  return Response.json({ ok, run, earned, saved: store.shared, ...(await store.wallet(pid)) });
+  return Response.json({ ok, run, name, earned, saved: store.shared, ...(await store.wallet(pid)) });
 }

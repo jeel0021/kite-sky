@@ -48,6 +48,10 @@ export default function Game({ mode, save, t, onFinish, onExit, onAgain, onAlone
     play.tug(); buzz(12); kick.current();
   }, [buzz]);
   const dheel = useCallback((on: boolean) => { input.current.dheel = on; }, []);
+  // Which fingers are on what: lifting one never lets go of what another still holds.
+  const fingers = useRef(new Map<number, (on: boolean) => void>());
+  const touch = (id: number, act: (on: boolean) => void) => { fingers.current.set(id, act); act(true); };
+  const lift = (id: number) => { const act = fingers.current.get(id); fingers.current.delete(id); if (act && ![...fingers.current.values()].includes(act)) act(false); };
 
   useEffect(() => {
     const { save } = props.current;
@@ -231,9 +235,9 @@ export default function Game({ mode, save, t, onFinish, onExit, onAgain, onAlone
       if (e.code === 'Escape' && down) onExit();
     };
     const down = (e: KeyboardEvent) => key(e, true), up = (e: KeyboardEvent) => key(e, false);
-    const release = () => { dheel(false); tug(false); };
-    addEventListener('keydown', down); addEventListener('keyup', up); addEventListener('blur', release);
-    return () => { removeEventListener('keydown', down); removeEventListener('keyup', up); removeEventListener('blur', release); };
+    const release = () => { fingers.current.clear(); dheel(false); tug(false); }; // also when a call or another app takes the screen
+    addEventListener('keydown', down); addEventListener('keyup', up); addEventListener('blur', release); document.addEventListener('visibilitychange', release);
+    return () => { removeEventListener('keydown', down); removeEventListener('keyup', up); removeEventListener('blur', release); document.removeEventListener('visibilitychange', release); };
   }, [tug, dheel, onExit]);
 
   const press6 = useCallback((n: number) => {
@@ -264,8 +268,8 @@ export default function Game({ mode, save, t, onFinish, onExit, onAgain, onAlone
   const shut = mode.kind === 'online' && (hud.status === 'full' || hud.status === 'down');
   const bars = useBars(), me = hud.me, people = hud.people;
   const press = (act: (on: boolean) => void) => ({
-    onPointerDown: (e: React.PointerEvent) => { e.preventDefault(); e.currentTarget.setPointerCapture(e.pointerId); act(true); },
-    onPointerUp: () => act(false), onPointerCancel: () => act(false),
+    onPointerDown: (e: React.PointerEvent) => { e.preventDefault(); e.currentTarget.setPointerCapture(e.pointerId); touch(e.pointerId, act); },
+    onPointerUp: (e: React.PointerEvent) => lift(e.pointerId), onPointerCancel: (e: React.PointerEvent) => lift(e.pointerId),
     onContextMenu: (e: React.MouseEvent) => e.preventDefault(),
   });
   const kitesLeft = Math.max(0, LIVES + (me?.loots ?? 0) - (me?.lost ?? 0));
@@ -278,9 +282,9 @@ export default function Game({ mode, save, t, onFinish, onExit, onAgain, onAlone
     <div className="game">
       <canvas ref={canvas} className="view"
         onContextMenu={(e) => e.preventDefault()}
-        onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); if (e.button === 2) dheel(true); else tug(true); }}
-        onPointerUp={(e) => { if (e.button === 2) dheel(false); else tug(false); }}
-        onPointerCancel={() => { dheel(false); tug(false); }}
+        onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); touch(e.pointerId, e.button === 2 ? dheel : tug); }}
+        onPointerUp={(e) => lift(e.pointerId)}
+        onPointerCancel={(e) => lift(e.pointerId)}
         onWheel={(e) => { input.current.reel = Math.sign(e.deltaY); }} />
 
       <div className="hud top">
@@ -325,7 +329,7 @@ export default function Game({ mode, save, t, onFinish, onExit, onAgain, onAlone
       )}
 
       {pench && !result && (
-        <div className={`hud pench ${word}`}>
+        <div className={`hud pench ${word} ${save.swap ? 'swap' : ''}`}>
           <div><span>{t('you')}<i><em style={{ width: `${me.health}%` }} /></i></span><b>PENCH</b><span>{foe.name}<i><em style={{ width: `${foe.health}%` }} /></i></span></div>
           {word && <p>{t(word)}</p>}
         </div>

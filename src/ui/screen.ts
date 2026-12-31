@@ -39,6 +39,7 @@ export async function keepCopy(load: () => Promise<unknown>) {
   if (!('serviceWorker' in navigator) || !(noBars() || document.referrer.startsWith('android-app://'))) return;
   try {
     await navigator.serviceWorker.register('/sw.js');
+    void navigator.storage?.persist?.(); // the player's key lives here: ask the phone not to clear it when space runs low
     await load();
     const { active } = await navigator.serviceWorker.ready;
     active?.postMessage(performance.getEntriesByType('resource').map((r) => new URL(r.name)).filter((u) => u.origin === location.origin).map((u) => u.pathname));

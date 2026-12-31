@@ -1,8 +1,10 @@
 // Two hubs with one store stand in for two Vercel instances.
 // Run with REDIS_URL set to check the Redis store as well.
+import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { WebSocket, WebSocketServer } from 'ws';
+import { nameFor, nameKey } from '../src/server/names';
 import { climb, createHub, MAX_PLAYERS } from '../src/server/hub';
 import { unpacker } from '../src/game/wire';
 import { redisAddress, shared } from '../src/server/store';
@@ -80,6 +82,19 @@ await wait(4900);
 bharat.ws.send(JSON.stringify({ type: 'taunt', n: 4 }));
 await wait(300);
 assert.deepEqual(asha.notes.filter((x) => x.type === 'taunt').map((x) => x.n), [2, 5, 4]);
+
+// One owner per name, however it is written.
+const who = (n: number) => createHash('sha256').update(`${Date.now()}-${n}`).digest('hex').slice(0, 16), [p1, p2, p3] = [who(1), who(2), who(3)], wish = `R${Date.now() % 1e6}`;
+assert.equal(await nameFor(store, p1, wish), wish);
+assert.equal(await nameFor(store, p1, wish), wish, 'coming back keeps the name');
+const second = await nameFor(store, p2, ` ${wish.toLowerCase()} `);
+assert.notEqual(nameKey(second), nameKey(wish), 'taken, also in small letters'); assert.ok(second.startsWith(wish.toLowerCase().slice(0, 8)) && second.length <= 12);
+assert.equal(await nameFor(store, p2, wish), await nameFor(store, p2, wish), 'asking twice gives the same name');
+assert.equal(await nameFor(store, p1, `${wish}b`), `${wish}b`);
+assert.equal(await nameFor(store, p3, wish), wish, 'a name given up is free');
+const plain = [await nameFor(store, p1, ''), await nameFor(store, p2, 'Patangbaaz')];
+assert.ok(plain.every((n) => /^Patang\d+$/.test(n)) && plain[0] !== plain[1], 'no name typed: still told apart');
+assert.equal(await nameFor(store, p1, 'રવિ'), 'રવિ');
 
 // Places on a board.
 await store.addScore('p1', 'One', 1, 300); await store.addScore('p2', 'Two', 1, 200);

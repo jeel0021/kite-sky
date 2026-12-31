@@ -61,7 +61,18 @@ export default function App() {
   const server = useRef<Wallet | null>(null), runId = useRef<string | undefined>(undefined);
   const heard = (w: Wallet | null) => { if (w) server.current = w; update((s) => fromServer(w, s)); return w; };
   const secret = save.secret, playing = mode?.kind;
-  useEffect(() => { if (!playing) void wallet(secret, 'get').then(heard); }, [secret, playing]);
+  // The name goes along, and comes back with a number when somebody else has it.
+  const [taken, setTaken] = useState('');
+  const sync = () => {
+    const sent = save.name, wish = sent.trim();
+    void wallet(secret, 'get', { name: wish }).then((w) => {
+      const name = heard(w)?.name;
+      if (!name) return;
+      setTaken(wish && name !== wish ? wish : '');
+      update((s) => (s.name === sent ? { name } : {})); // unless they typed on in the meantime
+    });
+  };
+  useEffect(() => { if (!playing) sync(); }, [secret, playing]);
 
   const [crowd, setCrowd] = useState<{ playing: number; max: number } | null>(null);
   useEffect(() => {
@@ -137,11 +148,12 @@ export default function App() {
           <div className="hero">
             <h1>Kite<br />Sky</h1>
             <p>{t('tagline')}</p>
-            <input value={save.name} maxLength={12} placeholder={t('name')} aria-label={t('name')} onChange={(e) => update({ name: e.target.value })} />
+            <input value={save.name} maxLength={12} placeholder={t('name')} aria-label={t('name')} onChange={(e) => { setTaken(''); update({ name: e.target.value }); }} onBlur={sync} onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }} />
+            {taken && <p className="small warn" role="status">{t('nameTaken', { a: taken, b: save.name })}</p>}
             <p className="small">{t('help')} <a href={{ en: '/how-to-play', hi: '/hi', gu: '/gu' }[save.lang]}>{t('guide')}</a></p>
             {bars === 'home' && <p className="small">{t('addHome')}</p>}
           </div>
-          <nav>
+          <nav className={save.tutored ? '' : 'odd'}>
             {challenge && (
               <div className="card">
                 <p>{t('challengeFrom', { a: challenge.n, n: challenge.p })}</p>

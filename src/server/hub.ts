@@ -2,10 +2,11 @@
 // holding the leader lock runs the simulation and the others relay through the store.
 import { createHash } from 'node:crypto';
 import type { WebSocket } from 'ws';
-import { TERRACES, cleanDesign, cleanText, kiteById, manjhaById } from '../game/data';
+import { TERRACES, cleanDesign, kiteById, manjhaById } from '../game/data';
 import { addBot, addFlyer, applyInput, createWorld, drainEvents, loadWorld, saveWorld, step, view, type Input, type Profile, type World } from '../game/sim';
 import { TAUNTS, TAUNT_PAUSE } from '../game/memes';
 import { pack } from '../game/wire';
+import { nameFor } from './names';
 import { STALE, type Store } from './store';
 
 export const MAX_PLAYERS = 10;
@@ -201,7 +202,7 @@ export function createHub(store: Store, instance: string, max = MAX_ONLINE) {
             if (gone) return;
             if (!(await store.seat(id, max))) { ws.send('{"type":"full"}'); ws.close(1013); return; }
             const kite = kiteById(await owned(pid, String(m.kiteId)));
-            const profile: Profile = { name: cleanText(m.name) || 'Patangbaaz', kiteId: kite.id, manjhaId: manjhaById(await owned(pid, String(m.manjhaId))).id, design: cleanDesign(m.design, kite.design) };
+            const profile: Profile = { name: await nameFor(store, pid, m.name), kiteId: kite.id, manjhaId: manjhaById(await owned(pid, String(m.manjhaId))).id, design: cleanDesign(m.design, kite.design) };
             const key = await pickRoom(terrace, id);
             const r = await open(key, terrace);
             if (gone) { if (!r.clients.size) await shut(r); return; }
