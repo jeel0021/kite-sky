@@ -6,7 +6,7 @@
 | | |
 |---|---|
 | Release | Web and server update. The Android package does not change |
-| Commit | `4eeb7d5` on `fix/lobby-crash-and-kite-flight`, with `main` at `f2ce377` merged in |
+| Commit | `47018c7` on `fix/lobby-crash-and-kite-flight`, with `main` at `f2ce377` merged in |
 | Origin | https://kite-sky-rho.vercel.app, which the Android app `com.multicodegenius.kitesky` also opens (source: version 1.1, code 2) |
 | Deployed revision now | UNKNOWN: needs the Vercel dashboard |
 | Action | Merge to `main` and deploy to production. Whether a push to `main` deploys by itself is UNKNOWN; assume it does |
@@ -20,11 +20,12 @@
 - A kite low over the roofs climbs back in 3 to 7 s (was 12 to 27), pulls move it further, and the view follows it a little later.
 - The line has real slack: loose on dheel, taken in by a pull. Lines hook on only when they are close in the air (from `main`).
 - A worn line now shows on the line. The paper no longer looks torn when only the line has worn.
-- About one kite in three after the first is crooked: it goes round to one side and wobbles.
+- About one kite in three after the first is crooked: it goes round to one side and wobbles. A good one can also go crooked in the air: 16% of two-minute flights, 42% after three cuts (simulated).
+- "Fix kite" brings a crooked kite down, repairs it and sends it up again. Checked in the browser offline, and through the online server by script.
 - The kinna can break after long, very hard pulling, with a warning first. The kite is lost and nobody gets points for the break.
 - A caught kite runs down the line to the hand that caught it.
 - When Redis does not answer, terraces go on from memory. Points and coins earned meanwhile are lost.
-- No new data is collected, and no permission, SDK, payment or picture is added. Five short game messages are new, in English, Hindi and Gujarati; the Hindi and Gujarati were not checked by a native speaker.
+- No new data is collected, and no permission, SDK, payment or picture is added. Nine short game texts are new, in English, Hindi and Gujarati; the Hindi and Gujarati were not checked by a native speaker.
 
 ## Checks
 
