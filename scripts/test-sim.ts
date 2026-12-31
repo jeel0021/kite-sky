@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { TERRACES, KITES, cleanDesign, cleanText } from '../src/game/data';
-import { BACK_TIME, MAX_LEN, aloft, behind, addBot, addFlyer, aimAt, applyInput, applyTo, createWorld, sight, drainEvents, fly, kitePos, loadWorld, round, saveWorld, step, view, windAt } from '../src/game/sim';
+import { BACK_TIME, EYE, TOUCH, apart, handPos, MAX_LEN, aloft, behind, addBot, addFlyer, aimAt, applyInput, applyTo, createWorld, sight, drainEvents, fly, kitePos, loadWorld, round, saveWorld, step, view, windAt } from '../src/game/sim';
 
 // Bots alone must be able to fight: kites get cut, respawn, and nothing turns into NaN.
 let cuts = 0, loots = 0;
@@ -129,7 +129,17 @@ assert.equal(cleanDesign({ photo: 'data:x' }, KITES[0].design).photo, undefined)
   }
   for (const f of bots) for (const len of [45, 70]) { const [az, el] = aimAt(Object.assign(p, { len }), f); assert.ok(Math.abs(az - p.az) < 3.15 && el > 0 && el < 1.4, `${f.name} is in reach (${az.toFixed(2)}, ${el.toFixed(2)})`); }
   console.log(`9 rivals in 4 min: kites seen in ${sectors.size} of 8 parts of the sky, ${penches} penches for us with ${met.size} different rivals; ${crossings} crossings, our line lay ${[...seen].join(' and ')}`);
-  assert.ok(sectors.size === 8 && penches >= 6 && met.size >= 4, 'a sky full of rivals');
+  assert.ok(sectors.size === 8 && crossings > 20, 'a sky full of rivals');
+}
+{ // They come for us from many roofs, in every sky, though we do nothing but turn round slowly.
+  let penches = 0, rivals = 0;
+  for (const seed of [1, 2, 3, 4, 5, 6]) {
+    const s = createWorld(TERRACES[4], seed), p = aloft(addFlyer(s, 'me', { name: 'Me', kiteId: 'gulab', manjhaId: 'saada' })), met = new Set<string>();
+    for (let i = 0; i < 9; i++) addBot(s);
+    for (let i = 0, was = false; i < 30 * 240; i++) { Object.assign(p, { down: 0, health: 100, az: i / 400, el: 0.7, len: 60 }); step(s, 1 / 30); if (p.contact) { met.add(p.foe); if (!was) penches++; } was = p.contact; }
+    assert.ok(met.size, `somebody finds us in sky ${seed}`); rivals += met.size;
+  }
+  assert.ok(penches >= 12 && rivals >= 9, `${penches} penches, ${rivals} rivals`);
 }
 // Pulling sideways again and again takes a kite the whole way round us: there is no wall in the sky.
 {
@@ -174,6 +184,23 @@ for (const kite of KITES) {
   const alone = rise(0), helped = rise(1);
   console.log(`take-off: ${alone.toFixed(1)}s, helped ${helped.toFixed(1)}s`);
   assert.ok(alone > 2.5 && alone < 6 && helped < alone - 0.5);
+}
+// Two lines that only look crossed, one high up and one far below it, are no pench. When they come close in the air, they are.
+{
+  const s = createWorld(TERRACES[0], 4), P = { name: 'A', kiteId: 'gulab', manjhaId: 'saada' }, a = aloft(addFlyer(s, 'a', P)), b = aloft(addFlyer(s, 'b', { ...P, name: 'B' }));
+  Object.assign(b, { x: 9, y: 0, z: -15 });
+  const gap = () => apart(handPos(a), kitePos(a), handPos(b), kitePos(b)), eye = { x: EYE.x + 4.5, y: EYE.y, z: EYE.z };
+  const seen = () => { const at = (p: { x: number; y: number; z: number }) => ({ x: p.x - eye.x, y: p.y - eye.y, z: p.z - eye.z }); return sight(at(handPos(a)), at(kitePos(a)), at(handPos(b)), at(kitePos(b))); };
+  let far = 0, close = 0;
+  for (let az = -2; az < 2; az += 0.05) for (let el = 0.2; el < 1.2; el += 0.05) {
+    Object.assign(a, { az: 0.1, el: 0.7, len: 70, vel: 0, foe: '', contact: false, health: 100 }); Object.assign(b, { az, el, len: 60, vel: 0, foe: '', contact: false, health: 100 }); s.waiting.clear();
+    const g = gap(), x = seen();
+    for (let i = 0; i < 10; i++) { step(s, 1 / 60); Object.assign(a, { az: 0.1, el: 0.7 }); Object.assign(b, { az, el }); }
+    if (x && g > TOUCH + 0.5) { far++; assert.ok(!a.contact, `crossed to the eye only, ${g.toFixed(1)} m apart`); }
+    if (a.contact) { close++; assert.ok(g < TOUCH + 0.5); }
+  }
+  console.log(`only looks crossed: ${far} times, no pench; really close: ${close} penches`);
+  assert.ok(far > 20 && close > 5);
 }
 // A line from a roof behind us hooks on only after a warning; one from the front almost at once.
 {

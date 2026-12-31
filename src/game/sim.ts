@@ -247,6 +247,17 @@ export function wear(a: { slide: number; tension: number; manjhaId: string }, b:
 }
 const lerp3 = (a: Vec, b: Vec, t: number): Vec => ({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, z: a.z + (b.z - a.z) * t });
 
+/** Lines nearer to each other than this many metres can hook on. */
+export const TOUCH = 2.5;
+/** The shortest way through the air between two lines. */
+export function apart(a0: Vec, a1: Vec, b0: Vec, b1: Vec) {
+  const u = from(a1, a0), v = from(b1, b0), w = from(a0, b0), a = dot(u, u), b = dot(u, v), c = dot(v, v), d = dot(u, w), e = dot(v, w), den = a * c - b * b;
+  let t = den > 1e-6 ? clamp((b * e - c * d) / den, 0, 1) : 0;
+  const k = clamp((b * t + e) / c, 0, 1);
+  t = clamp((b * k - d) / a, 0, 1);
+  return size(from(lerp3(a0, a1, t), lerp3(b0, b1, k)));
+}
+
 /** The judge of a pench is the person in it, so their line starts where they see it start. */
 const lineStart = (f: Flyer, other: Flyer) => (!f.bot && other.bot ? ownGrip(f) : handPos(f));
 /** Where the lines of two flyers cross, or null: how far along each, and the sine of the angle. */
@@ -255,8 +266,10 @@ function meet(a: Flyer, b: Flyer): [number, number, number] | null {
   if (!hit) return null;
   const [ta, tb, sine] = hit;
   // Right at somebody's fingers does not count, and neither does a kite that only just brushes past.
-  const tip = a.foe === b.id && b.foe === a.id ? 1 : 0.94;
-  return ta < 0.03 || tb < 0.03 || ta > tip || tb > tip ? null : [ta, tb, sine];
+  const hooked = a.foe === b.id && b.foe === a.id, tip = hooked ? 1 : 0.94;
+  if (ta < 0.03 || tb < 0.03 || ta > tip || tb > tip) return null;
+  // Looking crossed is not enough: one line may be high up and the other far below it. They have to be close in the air too.
+  return apart(handPos(a), kitePos(a), handPos(b), kitePos(b)) < (hooked ? TOUCH * 2 : TOUCH) ? hit : null;
 }
 
 function cutDown(w: World, victim: Flyer, by: Flyer, at: Vec) {
@@ -275,8 +288,11 @@ function pointAt(f: Flyer, p: Vec, eye: Vec): [number, number] {
   const x = o.x + (d.x / l) * far, y = o.y + (d.y / l) * far, z = o.z + (d.z / l) * far;
   return [round(f.az, Math.atan2(x, -z)), Math.atan2(y, Math.hypot(x, z))];
 }
-/** Where `f` must point to cover the line of `t`, as it looks from the eye they share. */
-export const aimAt = (f: Flyer, t: Flyer): [number, number] => pointAt(f, lerp3(lineStart(t, f), kitePos(t), 0.72), eyeOf(f, t));
+/** Where `f` must point so that its line runs through the line of `t`, and how much line that takes. */
+export function aimAt(f: Flyer, t: Flyer): [number, number, number] {
+  const d = from(lerp3(handPos(t), kitePos(t), 0.72), handPos(f)), flat = Math.hypot(d.x, d.z);
+  return [round(f.az, Math.atan2(d.x, -d.z)), Math.atan2(d.y, flat), size(d)];
+}
 
 /** Is the roof of `o` behind the back of `f`, who is looking at their own kite? */
 export const behind = (f: Flyer, o: Flyer) => (o.x - f.x) * Math.sin(f.az) - (o.z - f.z) * Math.cos(f.az) < -4;
@@ -314,30 +330,33 @@ function think(w: World, f: Flyer, dt: number) {
       // The nearest kites in the sky are the likeliest, a person's a little more so; nobody is mobbed by the whole town.
       const crowd = (o: Flyer) => [...w.flyers.values()].filter((b) => b !== f && b.target === o.id).length;
       const near = others.map((o) => ({ o, d: Math.hypot(aimAt(f, o)[0] - f.az, (o.el - f.el) * 0.5) - (o.bot ? 0 : 0.55) - (o.id === f.grudge ? 0.4 : 0) - (o.health < 60 ? f.skill * 0.3 : 0) }))
-        .filter(({ o, d }) => d < 1.5 && crowd(o) < (o.bot || f.skill < 0.6 ? 1 : 2)).sort((a, b) => a.d - b.d);
+        .filter(({ o, d }) => d < 1.5 && aimAt(f, o)[2] < 85 && crowd(o) < (o.bot || f.skill < 0.6 ? 1 : 2)).sort((a, b) => a.d - b.d);
       const pick = near[w.rand() < 0.7 ? 0 : Math.floor(w.rand() * near.length)];
-      if (pick) { f.target = pick.o.id; f.think += 5; }
+      if (pick) { f.target = pick.o.id; f.think += 8; }
     }
   }
   const aim = w.flyers.get(f.target), t = aim && !aim.bot && behind(aim, f) ? undefined : aim, prize = w.loose.find((k) => k.owner !== f.id && k.t > 1.2 - f.skill * 0.5 && k.y > 4 && Math.abs(pointAt(f, k, eyeOf(f, f))[0] - f.az) < 0.35 + f.skill * 0.7);
   let az = home + f.rx + Math.sin(w.t * 0.23 + f.x) * 0.12, el = (f.ry || 0.7) + Math.sin(w.t * 0.31 + f.x * 2) * 0.06;
+  let reach = 0; // line needed to get to the other's
   // A worn line keeps out of the way of whoever comes near.
   const near = weak && f.skill > 0.3 ? others.find((o) => Math.abs(aimAt(f, o)[0] - f.az) < 0.35) : undefined;
   if (near) az = f.az - (Math.sign(aimAt(f, near)[0] - f.az) || 1) * 0.4;
   if (prize && !weak) { // a falling kite belongs to whoever is quick: get above it and let the line come down across it
     [az, el] = pointAt(f, prize, eyeOf(f, f)); el += 0.1;
   } else if (t && t.down <= 0 && !weak) {
-    [az, el] = aimAt(f, t);
+    [az, el, reach] = aimAt(f, t);
     az += Math.sign(az - f.az) * 0.12; // aim a little past the line so the two cross
   }
   if (f.el < 0.3) el = 0.8;
-  f.dheel = f.len < (t ? 34 : 42) && f.el > 0.42;
+  f.dheel = f.len < Math.max(t ? 34 : 42, Math.min(LONG, reach * 1.35)) && f.el > 0.42;
   const want = Math.atan2((az - f.az) * Math.cos(f.el), el - f.el), off = Math.abs(Math.atan2(Math.sin(want - f.heading), Math.cos(want - f.heading))), left = Math.hypot(az - f.az, el - f.el);
   // Wait for the nose, then go: a steady pull for a long way, quick taps for the last of it.
-  if (off < 0.8 - f.skill * 0.35 && left > 0.07) {
+  const short = reach > 0 && f.len < Math.min(LONG, reach * 1.08) && f.el > 0.35; // first enough line to get there
+  if (short) f.dheel = true;
+  else if (off < 0.8 - f.skill * 0.35 && left > 0.07) {
     f.dheel = false;
     if (left > 0.3 && f.len > 40 && f.sinceTug > 0.25) f.pull = true; else pull(0.42 - f.skill * 0.26);
-  } else if (f.len > 78) pull(0.35);
+  } else if (f.len > Math.max(78, reach * 1.5)) pull(0.35);
 }
 
 export function step(w: World, dt: number) {
