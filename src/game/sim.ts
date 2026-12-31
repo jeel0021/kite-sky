@@ -2,8 +2,8 @@
 import { BOT_NAMES, KITES, MANJHAS, kiteById, manjhaById, type Design, type Terrace } from './data';
 
 export type Vec = { x: number; y: number; z: number };
-/** `tugs` are taps since the last message, `pull` is the pull button held down, `reel` is the mouse wheel. */
-export type Input = { tugs: number; pull: boolean; dheel: boolean; reel: number; seq?: number };
+/** `tugs` are taps since the last message, `pull` is the pull button held down, `reel` is the mouse wheel, `land` asks to bring a crooked kite down and repair it. */
+export type Input = { land?: boolean; tugs: number; pull: boolean; dheel: boolean; reel: number; seq?: number };
 export type Profile = { name: string; kiteId: string; manjhaId: string; design?: Design };
 export type Flyer = {
   id: string; name: string; bot: boolean; skill: number; x: number; y: number; z: number;
@@ -15,11 +15,11 @@ export type Flyer = {
   /** whose line ours is hooked on, and for how long */
   foe: string; held: number;
   think: number; wait: number; target: string; budget: number; ack: number;
-  /** taking off: the length of line at which the kite is up, 0 once it is */ rise: number;
+  /** taking off: the length of line at which the kite is up, 0 once it is. Below 0: it is coming down to be repaired, and then the seconds of work left */ rise: number;
   /** whose line, from a roof behind us, is lying across ours and will hook on in a moment */ risk: string;
   /** Computer neighbours have a character. `nerve` 0..1: careful or bold, and it moves with luck. `style` 0..1: likes to let line run, or to pull. */
   nerve: number; style: number;
-  /** Not every kite is well made. 0 flies true; towards -1 or 1 its bamboo is crooked, and it goes round to that side. */ quirk: number;
+  /** Not every kite is well made. 0 flies true; towards -1 or 1 its bamboo is crooked, and it goes round to that side. */ quirk: number; /** seconds this kite has flown; every kite it cuts counts for many */ age: number;
   /** 0..1: how near the kinna, the bridle that holds the kite, is to breaking */ strain: number;
   /** who cut us last */ grudge: string;
   /** seconds until the next decision in a pench, and what the hands are doing: letting line run, pulling, or nothing for a moment */ beat: number; hands: 'dheel' | 'khench' | 'still';
@@ -74,7 +74,7 @@ export const saveWorld = (w: World) => ({ seed: w.seed, t: w.t, nextLoose: w.nex
 export function loadWorld(terrace: Terrace, s: ReturnType<typeof saveWorld>): World {
   const w = createWorld(terrace, s.seed);
   w.t = s.t; w.nextLoose = s.nextLoose; w.loose = s.loose;
-  for (const f of s.flyers) w.flyers.set(f.id, { ...f, slack: f.slack ?? 0, quirk: f.quirk ?? 0, strain: f.strain ?? 0 });
+  for (const f of s.flyers) w.flyers.set(f.id, { ...f, slack: f.slack ?? 0, quirk: f.quirk ?? 0, strain: f.strain ?? 0, age: f.age ?? 0 });
   return w;
 }
 
@@ -96,7 +96,7 @@ function launch(w: World, f: Flyer) {
   f.spin = w.rand() < 0.5 ? -1 : 1;
   // The first kite was chosen with care; the next ones come off the pile. Harmless neighbours, as in the lesson, always have a good one.
   f.quirk = (f.bot ? f.skill > 0 : f.lost > 0) && w.rand() < CROOKED ? f.spin * (0.4 + 0.6 * w.rand()) : 0;
-  f.strain = 0;
+  f.strain = 0; f.age = 0;
   f.vel = 0; f.turn = 0; f.u = 0; f.v = 0; f.power = 0; f.sinceTug = 9; f.health = 100; f.down = 0; f.contact = false; f.foe = ''; f.held = 0; f.grace = 2.5; f.dheel = false; f.pull = false; f.tension = 0.3; f.slide = 0; f.slack = 0;
 }
 
@@ -105,7 +105,7 @@ export function addFlyer(w: World, id: string, p: Profile, bot = false, skill = 
     id, name: p.name, bot, skill, ...freeSpot(w, bot),
     kiteId: p.kiteId, manjhaId: p.manjhaId, design: p.design ?? kiteById(p.kiteId).design,
     az: 0, el: 0, len: 0, heading: 0, spin: 1, vel: 0, turn: 0, u: 0, v: 0, power: 0, sinceTug: 9, pull: false, dheel: false, tension: 0.3, slide: 0, slack: 0, health: 100, down: 0,
-    score: 0, cuts: 0, loots: 0, lost: 0, contact: false, foe: '', held: 0, grace: 0, think: 0, wait: 0, target: '', budget: 3, ack: 0, rise: 0, risk: '', quirk: 0, strain: 0,
+    score: 0, cuts: 0, loots: 0, lost: 0, contact: false, foe: '', held: 0, grace: 0, think: 0, wait: 0, target: '', budget: 3, ack: 0, rise: 0, risk: '', quirk: 0, strain: 0, age: 0,
     nerve: 0.5, style: 0.5, grudge: '', beat: 0, hands: 'still', rx: 0, ry: 0,
   };
   launch(w, f);
@@ -150,7 +150,21 @@ const TUG_LINE = 0.5; // metres of line one tug brings in
 const TUG_SLACK = 0.8; // and how much loose line it can take up, which is easier
 /** How fast a free kite spins. */
 const SPIN = 1.9;
+/** Seconds of work to straighten the bamboo and tie the kinna again, down on the roof. */
+const REPAIR = 2;
+/** Bring a crooked kite down to repair it. Not in the middle of a pench. */
+export function land(f: Flyer) {
+  if (!f.quirk || f.rise || f.down > 0 || f.contact) return;
+  f.rise = -REPAIR; f.slack = 0; f.target = '';
+}
+/** A good kite can go crooked in the air too: seldom, at random, and sooner after a long flight and hard fights. */
+const FRESH = 45, FIGHT = 25;
+const bends = (w: World, f: Flyer, dt: number) => {
+  f.age += dt;
+  if (!f.quirk && !f.contact && f.age > FRESH && w.rand() < (Math.min(180, f.age) / 36_000) * dt) f.quirk = (w.rand() < 0.5 ? -1 : 1) * (0.4 + 0.6 * w.rand());
+};
 export function tug(f: Flyer) {
+  if (f.rise < 0) return;
   if (f.rise && f.down <= 0) { if (f.budget >= 1) { f.budget -= 1; f.len = Math.min(f.rise, f.len + 0.8); f.sinceTug = 0; f.power = Math.min(1, f.power + 0.4); } return; } // each pull helps it up
   if (f.down > 0 || f.budget < 1) return; // the budget caps how fast anyone, human or modified client, can tug
   f.budget -= 1;
@@ -167,6 +181,7 @@ export function applyTo(f: Flyer, input: Input) {
   f.dheel = input.dheel;
   if (input.seq) f.ack = input.seq;
   f.pull = input.pull && !input.dheel;
+  if (input.land) land(f);
   for (let i = 0; i < Math.min(3, input.tugs); i++) tug(f);
   if (input.reel && f.down <= 0 && !f.rise) f.len = Math.min(MAX_LEN, Math.max(MIN_LEN, f.len + Math.sign(input.reel) * 1.2 * winding(f)));
 }
@@ -185,6 +200,13 @@ export function fly(f: Flyer, ground: Wind, dt: number) {
   f.sinceTug += dt;
   f.power *= Math.exp(-dt * 2.2);
   f.slide *= Math.exp(-dt * 3.2);
+  if (f.rise < 0) { // coming down to be repaired: the line is wound in quickly, then the hands do their work, and up it goes again
+    f.grace = 1.5; f.turn = 0; f.u = 0; f.v = 0; f.slide = 0; f.slack = 0; f.strain = 0; f.tension += (0.4 - f.tension) * Math.min(1, dt * 6);
+    f.heading = round(0, f.heading) * Math.exp(-dt * 4); f.el += (0.35 - f.el) * Math.min(1, dt * 1.2);
+    if (f.len > 1.5) f.len = Math.max(1.5, f.len - (9 + 0.55 * f.len) * dt);
+    else if ((f.rise += dt) >= 0) { f.rise = 50; f.quirk = 0; f.age = 0; }
+    return;
+  }
   if (f.rise) { // taking off: line runs out faster and faster while the nose stays up, swaying a little
     f.grace = 1.5;
     f.len = Math.min(f.rise, f.len + (3.5 + 0.42 * f.len) * (f.pull || f.dheel ? 1.25 : 1) * dt);
@@ -314,7 +336,7 @@ function cutDown(w: World, victim: Flyer, by: Flyer, at: Vec) {
   victim.grudge = by.id; victim.target = ''; victim.nerve = Math.max(0.15, victim.nerve - 0.12);
   by.nerve = Math.min(1, by.nerve + 0.15); by.think = 1.2 + w.rand() * 1.6; // a moment to enjoy it
   if (by.grudge === victim.id) by.grudge = '';
-  by.cuts++; by.score += 100; by.health = Math.max(45, by.health); by.target = '';
+  by.cuts++; by.age += FIGHT; by.score += 100; by.health = Math.max(45, by.health); by.target = '';
   w.events.push({ type: 'cut', by: by.id, victim: victim.id, byName: by.name, victimName: victim.name, at });
 }
 
@@ -347,6 +369,7 @@ function think(w: World, f: Flyer, dt: number) {
   const home = round(f.az, homeOf(f)), pull = (rest: number) => { if (f.wait <= 0) { tug(f); f.wait = rest + w.rand() * 0.14; } };
   f.pull = false;
   if (f.rise) { f.dheel = false; pull(0.5); return; }
+  if (f.quirk && w.rand() < dt * 0.03) land(f); // sooner or later they have had enough of it
   if (f.strain > 0.5 + f.nerve * 0.6) { f.dheel = true; return; } // spares the kinna, the bold ones late
   if (f.contact) {
     // In a pench a person decides, sees what comes of it, and decides again. It takes them a moment to notice that lines have met.
@@ -409,11 +432,13 @@ function think(w: World, f: Flyer, dt: number) {
 export function step(w: World, dt: number) {
   w.t += dt;
   const wind = windAt(w.seed, w.t, w.terrace.wind);
+  const lesson = [...w.flyers.values()].some((f) => f.bot && !f.skill); // in the lesson every kite stays a good one
   const flyers = [...w.flyers.values()], was = new Map(flyers.map((f) => [f, { az: f.az, el: f.el }]));
   for (const f of flyers) {
     if (f.down > 0) { f.down -= dt; if (f.down <= 0) launch(w, f); continue; }
     if (f.bot) think(w, f, dt);
     fly(f, wind, dt);
+    if (!lesson && !f.rise) bends(w, f, dt);
     if (f.strain >= 1) snap(w, f);
   }
 

@@ -302,4 +302,16 @@ for (const wind of [0.6, 1]) {
   drainEvents(w); Object.assign(f, { strain: 0.9999, tension: 1.3, power: 1.5, vel: 20 }); step(w, 1 / 60); const e = drainEvents(w);
   assert.ok(f.down > 0 && f.lost === 1 && w.loose.length === 1 && e.length === 1 && e[0].type === 'snap', 'then the kite is gone, free for anybody to catch');
 }
+// A good kite sometimes goes crooked in the air: seldom, never when fresh, sooner after fights. Down on the roof it is repaired.
+{
+  const flown = (fights: number) => { let bent = 0; for (let seed = 1; seed <= 200; seed++) { const w = createWorld(TERRACES[0], seed), f = addFlyer(w, 'me', { name: 'Me', kiteId: 'gulab', manjhaId: 'saada' }); f.age = fights * 25; for (let t = 0; t < 120; t += 1 / 10) { step(w, 1 / 10); if (t + fights * 25 < 40) assert.equal(f.quirk, 0, 'a fresh kite flies true'); } if (f.quirk) bent++; } return bent / 200; };
+  const calm = flown(0), fought = flown(3); assert.ok(calm > 0.05 && calm < 0.3 && fought > calm && fought < 0.6, `crooked after two minutes: ${calm}, and with three cuts ${fought}`);
+  console.log(`goes crooked within 2 min: ${Math.round(calm * 100)}% of flights, ${Math.round(fought * 100)}% after three cuts`);
+  const w = createWorld(TERRACES[0], 5), f = aloft(addFlyer(w, 'me', { name: 'Me', kiteId: 'gulab', manjhaId: 'saada' })), ask = () => applyTo(f, { ...still(), land: true });
+  ask(); assert.equal(f.rise, 0, 'a good kite stays up');
+  f.quirk = 0.8; f.contact = true; ask(); assert.equal(f.rise, 0, 'nobody lands out of a pench'); f.contact = false; f.len = 120; ask();
+  let t = 0; for (; f.rise < 0 && t < 20; t += 1 / 60) { applyTo(f, { ...still(), tugs: 1 }); step(w, 1 / 60); }
+  assert.ok(t > 3 && t < 8 && !f.quirk && f.rise > 0 && f.lost === 0, `repaired in ${t.toFixed(1)}s, no kite lost`);
+  for (t = 0; f.rise && t < 10; t += 1 / 60) step(w, 1 / 60); assert.ok(!f.rise && f.len > 40, 'and up again');
+}
 console.log('sim: all checks passed');

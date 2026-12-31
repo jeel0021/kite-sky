@@ -257,11 +257,11 @@ export function createHub(store: Store, instance: string, max = MAX_ONLINE) {
         } else if (m?.type === 'taunt' && room && client) {
           taunt(room, client, m.n);
         } else if (m?.type === 'input' && room && client) {
-          const input: Input = { tugs: Number(m.tugs) || 0, pull: m.pull === true, dheel: m.dheel === true, reel: Number(m.reel) || 0, seq: Number.isInteger(m.seq) ? m.seq : undefined };
+          const input: Input = { tugs: Number(m.tugs) || 0, pull: m.pull === true, dheel: m.dheel === true, land: m.land === true, reel: Number(m.reel) || 0, seq: Number.isInteger(m.seq) ? m.seq : undefined };
           if (room.world) applyInput(room.world, client.id, input);
           else {
             const had = room.pressed.get(client.id); // taps and reeling add up, the rest is as it is now
-            room.pressed.set(client.id, had ? { ...input, tugs: had.tugs + input.tugs, reel: had.reel + input.reel } : input);
+            room.pressed.set(client.id, had ? { ...input, tugs: had.tugs + input.tugs, reel: had.reel + input.reel, land: had.land || input.land } : input);
           }
         }
       });

@@ -22,7 +22,7 @@ export default function Game({ mode, t, onFinish, onExit, onAgain, onAlone, onNe
   mode: Mode; t: T; onFinish(r: Result): void; onExit(): void; onAgain(): void; onAlone(): void; onNext?: () => void;
 }) {
   const canvas = useRef<HTMLCanvasElement>(null);
-  const input = useRef({ tugs: 0, pull: false, dheel: false, reel: 0 });
+  const input = useRef({ tugs: 0, pull: false, dheel: false, reel: 0, land: false });
   const hold = useRef<ReturnType<typeof setTimeout>>(undefined);
   const kick = useRef<() => void>(() => {});
   const [hud, setHud] = useState<Hud>({ top: [], dots: [], people: [], status: 'connecting', left: CHALLENGE_TIME, ready: false, wind: { x: 0, s: 1 } });
@@ -81,7 +81,7 @@ export default function Game({ mode, t, onFinish, onExit, onAgain, onAlone, onNe
       return cue;
     };
     const mutter = (on: Moment) => { const cue = say(on); if (cue) setSaid({ id: performance.now(), text: cue.caption }); };
-    let streak = 0, still = 0, calm = 0, lowWind = 9, streetIn = 6, freed = -1, worst = 100;
+    let streak = 0, still = 0, calm = 0, lowWind = 9, streetIn = 6, freed = -1, worst = 100, crooked = false, landing = false;
 
     let frame = 0, last = 0, sendIn = 0, hudIn = 0, buzzIn = 0, slow = 0, done = false, wasTouching = false;
     let paid = { score: 0, cuts: 0, loots: 0 }, step = 0, taps = 0, tapped = 0, eased = 0, startY = 0, stepAge = 0;
@@ -109,8 +109,8 @@ export default function Game({ mode, t, onFinish, onExit, onAgain, onAlone, onNe
       const i = input.current;
       sendIn -= real;
       const held = `${i.pull}${i.dheel}`;
-      if (i.tugs || i.reel || held !== told || sendIn <= 0) { told = held; // a press goes out at once
-        taps += i.tugs; session.send({ ...i }); i.tugs = 0; i.reel = 0; sendIn = 1 / 20; }
+      if (i.tugs || i.reel || i.land || held !== told || sendIn <= 0) { told = held; // a press goes out at once
+        taps += i.tugs; session.send({ ...i }); i.tugs = 0; i.reel = 0; i.land = false; sendIn = 1 / 20; }
       const events = session.update(dt);
       const v = session.view;
       if (!v) return;
@@ -119,6 +119,11 @@ export default function Game({ mode, t, onFinish, onExit, onAgain, onAlone, onNe
       const me = v.flyers.find((f) => f.id === session.id);
       if (mode.kind === 'online' && me && me.name !== props.current.save.named) update({ name: me.name, named: me.name }); // the terrace knows our name: no need to ask
       const { t } = props.current;
+      if (me && !me.down) { // a good kite that goes crooked in the air, and one that comes back repaired
+        if (me.quirk && !crooked && !me.rise) { setToast({ id: now, big: true, text: t('wobbly') }); feel(FIRM); }
+        if (!me.quirk && landing && me.rise >= 0) { setToast({ id: now, big: true, text: t('fixed') }); play.step(); }
+        crooked = !!me.quirk; landing = me.rise < 0;
+      }
       const { at: ear, to: facing } = scene.ear();
       setEar(ear, facing);
       for (const e of events) {
@@ -248,6 +253,7 @@ export default function Game({ mode, t, onFinish, onExit, onAgain, onAlone, onNe
       if ((e.target as HTMLElement).tagName === 'INPUT') return;
       if (['Space', 'KeyW', 'KeyS', 'ArrowUp'].includes(e.code)) { e.preventDefault(); if (!e.repeat) tug(down); }
       if (['KeyD', 'ArrowDown', 'ArrowRight'].includes(e.code)) { e.preventDefault(); dheel(down); }
+      if (e.code === 'KeyF' && down && !e.repeat) input.current.land = true;
       if (e.code === 'Escape' && down) onExit();
     };
     const down = (e: KeyboardEvent) => key(e, true), up = (e: KeyboardEvent) => key(e, false);
@@ -293,7 +299,7 @@ export default function Game({ mode, t, onFinish, onExit, onAgain, onAlone, onNe
   const frail = !!me && !me.down && me.strain > 0.45; // the kinna will not take much more
   const word: Key | '' = !pench ? '' : frail ? 'kinnaWarn' : me.len < MIN_LEN + 2 && !me.dheel ? 'shortLine' : me.len > MAX_LEN - 3 && me.dheel ? 'lineOut' : me.slide < 2 ? 'penchStill' : me.health >= foe.health ? 'penchWin' : 'penchLose';
   const tip = result || pench || toast?.big ? '' : // the pench panel says what to do, and the sky stays clear for the crossing
-    school && lesson < LESSONS.length ? t(LESSONS[lesson]) : me?.contact ? '' : me?.risk ? t('behind') : frail ? t('kinnaWarn') : me?.rise ? (me.quirk ? t(me.quirk < 0 ? 'crookedLeft' : 'crookedRight') : t('takeoff')) : me && !me.down && me.len < MIN_LEN + 3 ? t('shortLine') : !me || me.down || me.el > 0.62 ? '' : hud.wind.s < 0.5 ? t('calmWind') : hud.wind.s > 1.35 ? t('wildWind') : '';
+    school && lesson < LESSONS.length ? t(LESSONS[lesson]) : me?.contact ? '' : me?.risk ? t('behind') : frail ? t('kinnaWarn') : me && me.rise < 0 ? t('fixing') : me?.rise ? (me.quirk ? t(me.quirk < 0 ? 'crookedLeft' : 'crookedRight') : t('takeoff')) : me && !me.down && me.len < MIN_LEN + 3 ? t('shortLine') : !me || me.down || me.el > 0.62 ? '' : hud.wind.s < 0.5 ? t('calmWind') : hud.wind.s > 1.35 ? t('wildWind') : '';
 
   return (
     <div className="game">
@@ -355,6 +361,7 @@ export default function Game({ mode, t, onFinish, onExit, onAgain, onAlone, onNe
         </div>
       )}
       {gain > 0 && !result && <div key={gain} className="hud gain" aria-hidden>+40</div>}
+      {me && me.quirk !== 0 && !me.rise && !me.down && !me.contact && !school && !result && <button className="fix" onClick={() => { input.current.land = true; }}>{t('fixIt')}</button>}
       {tip && <div key={tip} className={`hud tip ${school ? 'lesson' : ''}`}>{tip}{school && <span>{LESSONS.map((l, i) => <i key={l} className={i <= lesson ? 'on' : ''} />)}</span>}</div>}
       {toast?.big && !result && !pench && <div key={toast.id} className={`hud moment ${toast.rare ? 'rare' : ''}`}>{toast.text}</div>}
 
