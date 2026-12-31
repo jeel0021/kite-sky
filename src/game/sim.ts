@@ -28,7 +28,10 @@ export type World = {
   events: Ev[]; contacts: Contact[]; nextLoose: number; rand: () => number;
 };
 
-export const MIN_LEN = 24, MAX_LEN = 110, DOWN_TIME = 3.5;
+export const MIN_LEN = 24, MAX_LEN = 250, DOWN_TIME = 3.5;
+/** Beyond this many metres a line is long: the kite still answers as quickly to the eye, the wind grows no stronger, and each pull winds in more. */
+const LONG = 110;
+const winding = (f: { len: number }) => 1 + Math.max(0, f.len - LONG) / 40;
 /** Hand and eye, measured from a flyer's spot on the roof. */
 export const HAND: Vec = { x: 0.22, y: 1.5, z: 1.35 }, EYE: Vec = { x: 0, y: 2.05, z: 2.3 };
 
@@ -128,7 +131,7 @@ export function tug(f: Flyer) {
   f.sinceTug = 0;
   f.power = Math.min(1.5, f.power + 0.5);
   f.vel = Math.min(26, f.vel + 7.5 * kiteById(f.kiteId).speed);
-  if (f.len > MIN_LEN) { f.len = Math.max(MIN_LEN, f.len - TUG_LINE); f.slide = Math.min(16, f.slide + 5 * arm); }
+  if (f.len > MIN_LEN) { f.len = Math.max(MIN_LEN, f.len - TUG_LINE * winding(f)); f.slide = Math.min(16, f.slide + 5 * arm); }
 }
 
 export function applyTo(f: Flyer, input: Input) {
@@ -136,7 +139,7 @@ export function applyTo(f: Flyer, input: Input) {
   if (input.seq) f.ack = input.seq;
   f.pull = input.pull && !input.dheel;
   for (let i = 0; i < Math.min(3, input.tugs); i++) tug(f);
-  if (input.reel && f.down <= 0) f.len = Math.min(MAX_LEN, Math.max(MIN_LEN, f.len + Math.sign(input.reel) * 1.2));
+  if (input.reel && f.down <= 0) f.len = Math.min(MAX_LEN, Math.max(MIN_LEN, f.len + Math.sign(input.reel) * 1.2 * winding(f)));
 }
 export function applyInput(w: World, id: string, input: Input) {
   const f = w.flyers.get(id);
@@ -147,8 +150,8 @@ const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
 
 /** Move one kite. The browser runs this too, to show the player's own kite without waiting for the server. */
 export function fly(f: Flyer, ground: Wind, dt: number) {
-  const kite = kiteById(f.kiteId);
-  const wind = { x: ground.x, s: ground.s * (0.88 + (0.24 * Math.sin(f.el) * f.len) / 60) }; // more wind higher up
+  const kite = kiteById(f.kiteId), far = Math.min(LONG, f.len);
+  const wind = { x: ground.x, s: ground.s * (0.88 + (0.24 * Math.sin(f.el) * far) / 60) }; // more wind higher up
   f.budget = Math.min(3, f.budget + dt * 10);
   f.sinceTug += dt;
   f.power *= Math.exp(-dt * 2.2);
@@ -158,7 +161,7 @@ export function fly(f: Flyer, ground: Wind, dt: number) {
     f.power = Math.max(f.power, 0.42);
     // With no wind only line coming in keeps a kite up, so with none left to take in it sinks until line is let out again.
     f.vel += (9.5 * kite.speed * (f.len <= MIN_LEN && wind.s < 0.5 ? 0.35 : 1) - f.vel) * Math.min(1, dt * 4);
-    if (f.len > MIN_LEN) { f.len = Math.max(MIN_LEN, f.len - 2.2 * dt); f.slide = Math.max(f.slide, 4.5); }
+    if (f.len > MIN_LEN) { f.len = Math.max(MIN_LEN, f.len - 2.2 * winding(f) * dt); f.slide = Math.max(f.slide, 4.5); }
   }
   // A loose line lets the kite turn; a tight one keeps it straight.
   if (f.sinceTug > 0.3 && !f.pull) f.heading += f.spin * kite.spin * (0.5 + 0.28 * wind.s) * (f.dheel ? 0.35 : 1) * dt;
@@ -182,8 +185,8 @@ export function fly(f: Flyer, ground: Wind, dt: number) {
   if (f.contact) { du *= 0.15; dv *= 0.35; } // crossed lines catch on each other
   const pullOf = (1 - 0.6 * over) * 0.2 * wind.s * wind.s * kite.size * kite.size + 0.55 * f.power + f.vel * 0.008;
   f.tension += ((f.dheel ? pullOf * 0.35 : pullOf) - f.tension) * Math.min(1, dt * 9);
-  f.az += (du / (f.len * Math.max(0.3, Math.cos(f.el)))) * dt;
-  f.el = clamp(f.el + (dv / f.len) * dt, 0.16, 1.2);
+  f.az += (du / (far * Math.max(0.3, Math.cos(f.el)))) * dt;
+  f.el = clamp(f.el + (dv / far) * dt, 0.16, 1.2);
 }
 
 /** Two lines cross when they are seen to cross, from (between) the eyes of the people who fly them. This works in every direction round the eye. */
@@ -255,7 +258,7 @@ function think(w: World, f: Flyer, dt: number) {
   if (f.contact) {
     // In a pench: a long run of dheel, then a burst of khench, changing over before the line gets short or runs out.
     const foe = w.flyers.get(f.foe), losing = !!foe && f.health < foe.health - 8, beat = Math.sin(f.held * (1.1 + f.skill) + f.x) > (losing ? -0.2 : 0.35);
-    const room = f.len < MAX_LEN - 8, line = f.len > MIN_LEN + 5;
+    const room = f.len < LONG - 8, line = f.len > MIN_LEN + 5;
     f.dheel = f.skill > 0.25 && room && (!line || beat);
     if (!f.dheel && w.rand() < 0.35 + f.skill) pull(0.5 - f.skill * 0.38);
     return;
@@ -344,7 +347,7 @@ export function step(w: World, dt: number) {
     // It jumps up when the line parts, then sways down on the wind.
     const away = wind.s * 2.2, side = wind.x * 3 + Math.sin(k.t * 1.9) * 2.4, out = k.out ?? 0;
     k.x += (side * Math.cos(out) + away * Math.sin(out)) * dt;
-    k.y += (3 * Math.exp(-k.t * 2) - 1.9 - Math.sin(k.t * 3.8) * 0.8) * dt;
+    k.y += (3 * Math.exp(-k.t * 2) - 1.9 - Math.sin(k.t * 3.8) * 0.8) * Math.max(1, k.y / 80) * dt; // from high up it has a long way to come
     k.z += (side * Math.sin(out) - away * Math.cos(out)) * dt;
     const taker = k.t > 0.8 && flyers.find((f) => {
       if (f.down > 0 || f.id === k.owner) return false;

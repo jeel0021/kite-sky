@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { TERRACES, KITES, cleanDesign, cleanText } from '../src/game/data';
-import { addBot, addFlyer, aimAt, applyInput, applyTo, createWorld, sight, drainEvents, fly, kitePos, loadWorld, round, saveWorld, step, view, windAt } from '../src/game/sim';
+import { MAX_LEN, addBot, addFlyer, aimAt, applyInput, applyTo, createWorld, sight, drainEvents, fly, kitePos, loadWorld, round, saveWorld, step, view, windAt } from '../src/game/sim';
 
 // Bots alone must be able to fight: kites get cut, respawn, and nothing turns into NaN.
 let cuts = 0, loots = 0;
@@ -139,5 +139,19 @@ assert.equal(cleanDesign({ photo: 'data:x' }, KITES[0].design).photo, undefined)
   for (; s < 90 && f.az < 2 * Math.PI; s += 1 / 60) { f.heading = f.el > 0.65 ? 1.75 : 1.2; applyTo(f, { ...still(), pull: true }); f.len = 40; fly(f, { x: 0, s: 1 }, 1 / 60); }
   console.log(`once round the whole sky in ${s.toFixed(0)}s`);
   assert.ok(f.az >= 2 * Math.PI, 'all the way round');
+}
+// A long line: it runs out to 250 m, the kite stays up and still answers, and it can be wound in again in reasonable time.
+for (const kite of KITES) {
+  const f = addFlyer(createWorld(TERRACES[0], 1), 'me', { name: 'Me', kiteId: kite.id, manjhaId: 'saada' });
+  Object.assign(f, { az: 0, el: 0.7, len: 50 });
+  const run = (hold: Partial<Input>, until: () => boolean) => { let s = 0; for (; s < 90 && !until(); s += 1 / 60) { applyTo(f, { ...still(), ...hold }); fly(f, { x: 0, s: 1 }, 1 / 60); } return s; };
+  const out = run({ dheel: true }, () => f.len >= MAX_LEN);
+  assert.ok(f.len === 250 && out < 40 && f.el > 0.3, `${kite.name}: all the line is out after ${out.toFixed(0)}s, at ${f.el.toFixed(2)}`);
+  f.heading = 1.3; const az = f.az; run({ pull: true }, () => f.az > az + 0.5 || f.len < 150);
+  assert.ok(f.az > az + 0.5, `${kite.name} can be steered on a long line`);
+  Object.assign(f, { len: 250, heading: 0 });
+  const back = run({ pull: true }, () => f.len <= 60);
+  assert.ok(back < 60, `${kite.name}: wound in after ${back.toFixed(0)}s`);
+  if (kite === KITES[0]) console.log(`long line: out to 250 m in ${out.toFixed(0)}s, back to 60 m in ${back.toFixed(0)}s`);
 }
 console.log('sim: all checks passed');

@@ -14,7 +14,7 @@ import { CAST, People, POSE } from './people';
 import { Thread } from './thread';
 
 type KiteObj = { group: THREE.Group; face: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>; line: Thread; label?: THREE.Sprite; key: string; pos: THREE.Vector3; heading: number; seen: boolean; hurt: number; /** where another line saws on this one: how far along, how firmly we draw it, and whether it is the lower of the two */ hook: { p: THREE.Vector3; way: THREE.Vector3; t: number; far: number; push: number; k: number; on: boolean; under: boolean }; /** the body that flies it */ body: { who: number; flip: boolean; cuts: number; glad: number; hand: THREE.Vector3 | null } };
-type LooseObj = { face: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>; line: Thread; ring: THREE.Sprite; pos: THREE.Vector3; trail: THREE.Vector3[] };
+type LooseObj = { face: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>; line: Thread; ring: THREE.Sprite; pos: THREE.Vector3; size: number; trail: THREE.Vector3[] };
 export type Quality = 'auto' | Tier;
 
 const FOV = 60;
@@ -472,7 +472,7 @@ export class Scene {
       if (o.pos.distanceTo(target) > 25) o.pos.copy(target);
       o.pos.lerp(target, isMe ? 1 - Math.exp(-dt * 24) : k);
       o.heading += Math.atan2(Math.sin(f.heading - o.heading), Math.cos(f.heading - o.heading)) * k;
-      o.group.position.copy(o.pos);
+      o.group.position.copy(o.pos); o.group.scale.setScalar(this.near(o.pos));
       const buzz = f.contact ? Math.sin(this.time * 61) * 0.05 : 0;
       o.group.lookAt(isMe ? this.camera.position : V(f.hx, f.hy + 1.6, f.hz + 1));
       o.group.rotateZ(o.heading * -1 + buzz);
@@ -521,7 +521,7 @@ export class Scene {
     }
     const lead = this.kites.get(me); // a small arrow ahead of our kite's nose: this is where a pull will take it
     this.nose.visible = !!(lead && flying);
-    if (lead) { this.nose.quaternion.copy(lead.group.quaternion); this.nose.position.set(0, 1.75, 0).applyQuaternion(lead.group.quaternion).add(lead.pos); }
+    if (lead) { this.nose.quaternion.copy(lead.group.quaternion); this.nose.scale.copy(lead.group.scale); this.nose.position.set(0, 1.75 * lead.group.scale.y, 0).applyQuaternion(lead.group.quaternion).add(lead.pos); }
     for (const [id, o] of this.kites) if (!o.seen) { this.drop(o.group, o.line, o.label); this.kites.delete(id); }
     this.people.update(dt, fliers);
     this.moveLoose(v, k, dt);
@@ -599,6 +599,9 @@ export class Scene {
     return grip;
   }
 
+  /** On a long line a kite would shrink to a dot: from 80 m on it keeps the size it has there. */
+  private near(p: THREE.Vector3) { return Math.max(1, p.distanceTo(this.camera.position) / 80); }
+
   private moveLoose(v: View, k: number, dt: number) {
     const alive = new Set(v.loose.map((l) => l.id));
     for (const l of v.loose) {
@@ -609,11 +612,11 @@ export class Scene {
         ring.renderOrder = 6;
         face.position.copy(pos);
         face.material.uniforms.damage.value = 0.22; face.material.uniforms.power.value = 1;
-        this.loose.set(l.id, (m = { face, line, ring, pos, trail: Array.from({ length: 14 }, () => pos.clone()) }));
+        this.loose.set(l.id, (m = { face, line, ring, pos, size: face.scale.x, trail: Array.from({ length: 14 }, () => pos.clone()) }));
         this.scene.add(face, line, ring);
       }
       m.pos.lerp(V(l.x, l.y, l.z), k);
-      m.face.position.copy(m.pos); m.ring.position.copy(m.pos);
+      m.face.position.copy(m.pos); m.face.scale.setScalar(m.size * this.near(m.pos)); m.ring.position.copy(m.pos);
       m.ring.scale.setScalar(0.085 + Math.sin(this.time * 6) * 0.006); m.ring.material.rotation = this.time * 0.9;
       m.face.rotation.set(Math.sin(l.t * 2.6) * 0.9 - 0.4, Math.sin(l.t * 1.7) * 0.9, l.t * 1.5 + Math.sin(l.t * 2) * 1.1);
       m.trail[0].copy(m.pos);
