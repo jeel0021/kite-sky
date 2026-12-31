@@ -48,7 +48,7 @@ const mix = (a: number, b: number, k: number) => a + (b - a) * k;
 const turn = (a: number, b: number, k: number) => a + Math.atan2(Math.sin(b - a), Math.cos(b - a)) * k;
 
 /** Our own kite, flown ahead of the server's answer. */
-class Prediction {
+export class Prediction {
   private f: Flyer | null = null;
   private past: { input: Input; dt: number }[] = [];
   private seq = 0;
@@ -63,7 +63,7 @@ class Prediction {
   /** Start again from what the server knows and repeat what it has not heard yet. */
   correct(k: KiteView, wind: View['wind']) {
     const old = this.f;
-    const f = { ...(old ?? { sinceTug: 9, budget: 3, grace: 0 }), ...k, x: k.hx, y: k.hy, z: k.hz, down: k.down ? 1 : 0 } as unknown as Flyer;
+    const f = { ...(old ?? { grace: 0 }), ...k, x: k.hx, y: k.hy, z: k.hz, down: k.down ? 1 : 0 } as unknown as Flyer;
     while (this.past.length && this.past[0].input.seq! <= k.ack) this.past.shift();
     for (const p of this.past) { applyTo(f, p.input); if (p.dt) fly(f, wind, p.dt); }
     if (old && !k.down && Math.abs(old.az - f.az) < 0.35 && Math.abs(old.el - f.el) < 0.35) {

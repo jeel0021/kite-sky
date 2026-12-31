@@ -15,6 +15,8 @@ import { encodeChallenge, type Mode, type T } from './App';
 
 export type Result = { score: number; cuts: number; loots: number; won: boolean; stars: number };
 type Hud = { me?: KiteView; foe?: KiteView; /** the best on this terrace, and always us */ top: (KiteView & { place: number })[]; /** what flies where round us: across and ahead, 1 is far */ dots: { x: number; y: number; c: string; kind: 'kite' | 'foe' | 'loose' }[]; people: KiteView[]; status: Session['status']; left: number; ready: boolean; wind: Wind };
+/** The shortest time (ms) that letting line run lasts: longer than the server takes between two looks at the hands. */
+const TOUCHED = 80;
 const LIVES = 4, CHALLENGE_TIME = 90;
 const LESSONS: Key[] = ['tutTap', 'tutDheel', 'tutSteer', 'tutCross', 'tutLoot'];
 
@@ -24,7 +26,8 @@ export default function Game({ mode, t, onFinish, onExit, onAgain, onAlone, onNe
   const canvas = useRef<HTMLCanvasElement>(null);
   const input = useRef({ tugs: 0, pull: false, dheel: false, reel: 0, land: false });
   const hold = useRef<ReturnType<typeof setTimeout>>(undefined);
-  const kick = useRef<() => void>(() => {});
+  const kick = useRef<() => void>(() => {}), fire = useRef<() => void>(() => {}); // `fire` hands the input over at once, without waiting for the next picture
+  const easing = useRef({ since: 0, end: undefined as ReturnType<typeof setTimeout> | undefined });
   const [hud, setHud] = useState<Hud>({ top: [], dots: [], people: [], status: 'connecting', left: CHALLENGE_TIME, ready: false, wind: { x: 0, s: 1 } });
   const [toast, setToast] = useState<{ text: string; big: boolean; rare?: boolean; rank?: number; id: number } | null>(null);
   const [gain, setGain] = useState(0); // when we last caught a kite
@@ -44,16 +47,23 @@ export default function Game({ mode, t, onFinish, onExit, onAgain, onAlone, onNe
   const tug = useCallback((down: boolean) => {
     clearTimeout(hold.current);
     input.current.pull = false;
-    if (!down) return;
+    if (!down) return fire.current();
     input.current.tugs++;
-    hold.current = setTimeout(() => { input.current.pull = true; }, 220); // keep holding for a steady pull
+    fire.current();
+    hold.current = setTimeout(() => { input.current.pull = true; fire.current(); }, 220); // keep holding for a steady pull
     play.tug(); feel(SOFT); kick.current();
   }, []);
-  const dheel = useCallback((on: boolean) => { if (on && !input.current.dheel) feel(SOFT); input.current.dheel = on; }, []);
+  const dheel = useCallback((on: boolean) => {
+    const e = easing.current, now = performance.now(), set = () => { input.current.dheel = on; fire.current(); };
+    clearTimeout(e.end);
+    if (on) { e.since = now; if (!input.current.dheel) feel(SOFT); set(); }
+    else if (now - e.since < TOUCHED) e.end = setTimeout(set, TOUCHED - (now - e.since)); // a quick touch still lets a little line out
+    else set();
+  }, []);
   // Which fingers are on what: lifting one never lets go of what another still holds.
-  const fingers = useRef(new Map<number, (on: boolean) => void>());
-  const touch = (id: number, act: (on: boolean) => void) => { fingers.current.set(id, act); act(true); };
-  const lift = (id: number) => { const act = fingers.current.get(id); fingers.current.delete(id); if (act && ![...fingers.current.values()].includes(act)) act(false); };
+  const fingers = useRef(new Map<number | string, (on: boolean) => void>());
+  const touch = useCallback((id: number | string, act: (on: boolean) => void) => { fingers.current.set(id, act); act(true); }, []);
+  const lift = useCallback((id: number | string) => { const act = fingers.current.get(id); fingers.current.delete(id); if (act && ![...fingers.current.values()].includes(act)) act(false); }, []);
 
   useEffect(() => {
     const { save } = props.current;
@@ -99,6 +109,7 @@ export default function Game({ mode, t, onFinish, onExit, onAgain, onAlone, onNe
     };
 
     let skip = false, told = '';
+    const hand = () => { const i = input.current; told = `${i.pull}${i.dheel}`; taps += i.tugs; session.send({ ...i }); i.tugs = 0; i.reel = 0; i.land = false; sendIn = 1 / 20; };
     const loop = (now: number) => {
       frame = requestAnimationFrame(loop);
       if (scene.pace > 1 && (skip = !skip)) return;
@@ -108,9 +119,7 @@ export default function Game({ mode, t, onFinish, onExit, onAgain, onAlone, onNe
       const dt = real * (done ? 0.35 : slow > 0 ? 0.22 : 1); // a cut plays in slow motion; the sky drifts on behind the result
       const i = input.current;
       sendIn -= real;
-      const held = `${i.pull}${i.dheel}`;
-      if (i.tugs || i.reel || i.land || held !== told || sendIn <= 0) { told = held; // a press goes out at once
-        taps += i.tugs; session.send({ ...i }); i.tugs = 0; i.reel = 0; i.land = false; sendIn = 1 / 20; }
+      if (i.tugs || i.reel || i.land || `${i.pull}${i.dheel}` !== told || sendIn <= 0) hand();
       const events = session.update(dt);
       const v = session.view;
       if (!v) return;
@@ -240,19 +249,20 @@ export default function Game({ mode, t, onFinish, onExit, onAgain, onAlone, onNe
         session.taunt?.(n);
         setSaid({ id: performance.now(), text: cue?.caption ?? linesOf('taunt', s.lang)[n]?.[s.lang] ?? '' });
       };
-      last = performance.now();
+      last = performance.now(); fire.current = hand;
       frame = requestAnimationFrame(loop);
       playing = true; setLoading(null);
       void loadMemes(props.current.save.lang); // only now: the game itself never waits for a joke
     })().catch((e) => { console.error(e); if (!gone) setNoGl(true); });
-    return () => { gone = true; cancelAnimationFrame(frame); room.disconnect(); clearTimeout(hold.current); quiet(); session?.close(); scene.dispose(); };
+    return () => { gone = true; cancelAnimationFrame(frame); room.disconnect(); clearTimeout(hold.current); clearTimeout(easing.current.end); fire.current = () => {}; quiet(); session?.close(); scene.dispose(); };
   }, [mode, terrace, school]);
 
   useEffect(() => {
     const key = (e: KeyboardEvent, down: boolean) => {
       if ((e.target as HTMLElement).tagName === 'INPUT') return;
-      if (['Space', 'KeyW', 'KeyS', 'ArrowUp'].includes(e.code)) { e.preventDefault(); if (!e.repeat) tug(down); }
-      if (['KeyD', 'ArrowDown', 'ArrowRight'].includes(e.code)) { e.preventDefault(); dheel(down); }
+      const finger = (act: (on: boolean) => void) => { if (!down) lift(e.code); else if (!e.repeat) touch(e.code, act); }; // two keys for one thing: the other may still be down
+      if (['Space', 'KeyW', 'KeyS', 'ArrowUp'].includes(e.code)) { e.preventDefault(); finger(tug); }
+      if (['KeyD', 'ArrowDown', 'ArrowRight'].includes(e.code)) { e.preventDefault(); finger(dheel); }
       if (e.code === 'KeyF' && down && !e.repeat) input.current.land = true;
       if (e.code === 'Escape' && down) onExit();
     };
@@ -260,7 +270,7 @@ export default function Game({ mode, t, onFinish, onExit, onAgain, onAlone, onNe
     const release = () => { fingers.current.clear(); dheel(false); tug(false); }; // also when a call or another app takes the screen
     addEventListener('keydown', down); addEventListener('keyup', up); addEventListener('blur', release); document.addEventListener('visibilitychange', release);
     return () => { removeEventListener('keydown', down); removeEventListener('keyup', up); removeEventListener('blur', release); document.removeEventListener('visibilitychange', release); };
-  }, [tug, dheel, onExit]);
+  }, [tug, dheel, touch, lift, onExit]);
 
   const press6 = useCallback((n: number) => {
     if (resting) return;

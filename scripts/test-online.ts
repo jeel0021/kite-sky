@@ -170,7 +170,7 @@ for (let n = 1; n <= MAX_PLAYERS; n++) assert.ok(botsFor(n) <= botsFor(n - 1) &&
 
 // Everybody at once, on both instances: nobody waits in line, no terrace gets an eleventh, and whoever comes back finds their own sky.
 {
-  const t0 = Date.now(), at: Record<string, string> = {}, skies = [0, 1, 2].map((n) => `v5-9-${n}`);
+  const t0 = Date.now(), at: Record<string, string> = {}, skies = [0, 1, 2].map((n) => `v6-9-${n}`);
   const come = (url: string, name: string) => new Promise<WebSocket>((resolve) => {
     const ws = new WebSocket(url); sockets.push(ws);
     ws.on('open', () => ws.send(JSON.stringify({ type: 'join', terrace: 9, name: '', secret: name, tab: 't' })));

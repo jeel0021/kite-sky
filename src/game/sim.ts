@@ -165,16 +165,18 @@ const bends = (w: World, f: Flyer, dt: number) => {
 };
 export function tug(f: Flyer) {
   if (f.rise < 0) return;
-  if (f.rise && f.down <= 0) { if (f.budget >= 1) { f.budget -= 1; f.len = Math.min(f.rise, f.len + 0.8); f.sinceTug = 0; f.power = Math.min(1, f.power + 0.4); } return; } // each pull helps it up
-  if (f.down > 0 || f.budget < 1) return; // the budget caps how fast anyone, human or modified client, can tug
-  f.budget -= 1;
+  // The budget caps how much anyone, human or modified client, can pull in a second. No press is lost to it: very quick ones each do a smaller part.
+  const part = Math.min(1, f.budget);
+  if (f.down > 0 || part < 0.05) return;
+  f.budget -= part;
+  if (f.rise) { f.len = Math.min(f.rise, f.len + 0.8 * part); f.sinceTug = 0; f.power = Math.min(1, f.power + 0.4 * part); return; } // each pull helps it up
   const arm = Math.min(1, f.sinceTug / 0.18); // a full pull of the arm moves more line than a nervous twitch
   f.sinceTug = 0;
-  f.power = Math.min(1.5, f.power + 0.5);
-  const loose = Math.min(f.slack, TUG_SLACK), firm = 1 - loose / TUG_SLACK; // the arm first takes in what hangs loose; only the rest of the pull reaches the kite
+  f.power = Math.min(1.5, f.power + 0.5 * part);
+  const loose = Math.min(f.slack, TUG_SLACK * part), firm = 1 - loose / (TUG_SLACK * part); // the arm first takes in what hangs loose; only the rest of the pull reaches the kite
   f.slack -= loose;
-  f.vel = Math.min(30, f.vel + 9.5 * kiteById(f.kiteId).speed * (0.5 + 0.5 * firm));
-  if (f.len > MIN_LEN) { f.len = Math.max(MIN_LEN, f.len - TUG_LINE * winding(f) * firm); f.slide = Math.min(16, f.slide + 5 * arm); }
+  f.vel = Math.min(30, f.vel + 9.5 * kiteById(f.kiteId).speed * (0.5 + 0.5 * firm) * part);
+  if (f.len > MIN_LEN) { f.len = Math.max(MIN_LEN, f.len - TUG_LINE * winding(f) * firm * part); f.slide = Math.min(16, f.slide + 5 * arm * part); }
 }
 
 export function applyTo(f: Flyer, input: Input) {
@@ -182,7 +184,7 @@ export function applyTo(f: Flyer, input: Input) {
   if (input.seq) f.ack = input.seq;
   f.pull = input.pull && !input.dheel;
   if (input.land) land(f);
-  for (let i = 0; i < Math.min(3, input.tugs); i++) tug(f);
+  for (let i = 0; i < Math.min(6, input.tugs); i++) tug(f);
   if (input.reel && f.down <= 0 && !f.rise) f.len = Math.min(MAX_LEN, Math.max(MIN_LEN, f.len + Math.sign(input.reel) * 1.2 * winding(f)));
 }
 export function applyInput(w: World, id: string, input: Input) {
@@ -521,7 +523,7 @@ export function drainEvents(w: World): Ev[] {
 export type KiteView = {
   id: string; name: string; bot: boolean; hx: number; hy: number; hz: number; x: number; y: number; z: number; heading: number;
   kiteId: string; manjhaId: string; design: Design; health: number; down: boolean; len: number; contact: boolean; /** seconds in the pench */ held: number;
-  score: number; cuts: number; loots: number; lost: number; dheel: boolean; pull: boolean; power: number; tension: number; slide: number; el: number; az: number; vel: number; spin: number; ack: number; foe: string; rise: number; risk: string; turn: number; u: number; v: number; slack: number; quirk: number; strain: number;
+  score: number; cuts: number; loots: number; lost: number; dheel: boolean; pull: boolean; power: number; tension: number; slide: number; el: number; az: number; vel: number; spin: number; ack: number; foe: string; rise: number; risk: string; turn: number; u: number; v: number; slack: number; quirk: number; strain: number; /** what the hands can still pull, and how long ago they last did: without these a browser would count quick presses twice */ budget: number; sinceTug: number;
 };
 export type View = { t: number; wind: Wind; flag: Wind; flyers: KiteView[]; loose: { id: number; x: number; y: number; z: number; t: number; out: number; design: Design }[]; contacts: Contact[] };
 
@@ -537,7 +539,7 @@ export function view(w: World): View {
       return {
         id: f.id, name: f.name, bot: f.bot, hx: f.x, hy: f.y, hz: f.z, x: r(p.x), y: r(p.y), z: r(p.z), heading: r(f.heading),
         kiteId: f.kiteId, manjhaId: f.manjhaId, design: f.design, health: Math.round(f.health), down: f.down > 0,
-        len: r(f.len), contact: f.contact, held: r(f.held), score: f.score, cuts: f.cuts, loots: f.loots, lost: f.lost, dheel: f.dheel, pull: f.pull, power: r(f.power), tension: r(f.tension), slide: r(f.slide), el: r3(f.el), az: r3(f.az), vel: r(f.vel), spin: f.spin, ack: f.ack, foe: f.foe, rise: r(f.rise), risk: f.risk, turn: r(f.turn), u: r(f.u), v: r(f.v), slack: r(f.slack), quirk: r(f.quirk), strain: r3(f.strain),
+        len: r(f.len), contact: f.contact, held: r(f.held), score: f.score, cuts: f.cuts, loots: f.loots, lost: f.lost, dheel: f.dheel, pull: f.pull, power: r(f.power), tension: r(f.tension), slide: r(f.slide), el: r3(f.el), az: r3(f.az), vel: r(f.vel), spin: f.spin, ack: f.ack, foe: f.foe, rise: r(f.rise), risk: f.risk, turn: r(f.turn), u: r(f.u), v: r(f.v), slack: r(f.slack), quirk: r(f.quirk), strain: r3(f.strain), budget: r(f.budget), sinceTug: r(Math.min(0.4, f.sinceTug)),
       };
     }),
     loose: w.loose.map((k) => ({ id: k.id, x: r(k.x), y: r(k.y), z: r(k.z), t: r(k.t), out: r(k.out ?? 0), design: k.design })),
