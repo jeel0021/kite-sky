@@ -22,3 +22,4 @@ The 3D models in `public/models/` are video-go components, exported and compress
 - `birds.webp`: original four-pose black kite sheet generated with OpenAI image generation; split, alpha-cleaned and WebP encoded with sharp.
 - `/og.webp` (link preview): the menu picture with the game title, drawn in the browser.
 - `more/`: the store icons of our own other games (Khanak, Block Patch, Slipstream Rush), resized and WebP encoded with sharp.
+- `/icon.webp`, the Android icon and the Android splash (`android/app/src/main/res/drawable-nodpi/`): original kite, dusk sky and title picture generated with OpenAI image generation; put together and WebP encoded with sharp.

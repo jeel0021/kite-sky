@@ -4,15 +4,20 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-feature android:glEsVersion="0x00030000" android:required="true" />
 
-    <application android:label="@string/name" android:icon="@mipmap/icon" android:theme="@style/Sky" android:appCategory="game" android:allowBackup="true">
+    <application android:label="@string/name" android:icon="@mipmap/icon" android:theme="@style/Sky" android:appCategory="game" android:allowBackup="true"
+        android:manageSpaceActivity="com.google.androidbrowserhelper.trusted.ManageDataLauncherActivity">
         <meta-data android:name="asset_statements" android:resource="@string/statements" />
 
-        <activity android:name="com.google.androidbrowserhelper.trusted.LauncherActivity" android:exported="true" android:screenOrientation="sensorLandscape">
+        <activity android:name=".Launcher" android:exported="true" android:screenOrientation="sensorLandscape">
             <meta-data android:name="android.support.customtabs.trusted.DEFAULT_URL" android:value="@string/site" />
-            <meta-data android:name="android.support.customtabs.trusted.DISPLAY_MODE" android:value="immersive" />
             <meta-data android:name="android.support.customtabs.trusted.SCREEN_ORIENTATION" android:value="landscape" />
-            <meta-data android:name="android.support.customtabs.trusted.STATUS_BAR_COLOR" android:resource="@color/night" />
+            <meta-data android:name="android.support.customtabs.trusted.STATUS_BAR_COLOR" android:resource="@android:color/black" />
             <meta-data android:name="android.support.customtabs.trusted.NAVIGATION_BAR_COLOR" android:resource="@color/night" />
+            <!-- Shown until the game has loaded. -->
+            <meta-data android:name="android.support.customtabs.trusted.SPLASH_IMAGE_DRAWABLE" android:resource="@drawable/splash" />
+            <meta-data android:name="android.support.customtabs.trusted.SPLASH_SCREEN_BACKGROUND_COLOR" android:resource="@color/night" />
+            <meta-data android:name="android.support.customtabs.trusted.SPLASH_SCREEN_FADE_OUT_DURATION" android:value="300" />
+            <meta-data android:name="android.support.customtabs.trusted.FILE_PROVIDER_AUTHORITY" android:value="${applicationId}.files" />
             <!-- On a phone with no suitable browser the game runs inside the app itself. -->
             <meta-data android:name="android.support.customtabs.trusted.FALLBACK_STRATEGY" android:value="webview" />
             <intent-filter>
@@ -27,6 +32,14 @@
                 <data android:scheme="https" android:host="@string/host" android:path="/" />
             </intent-filter>
         </activity>
+        <!-- Needed: the app does not start without it. It opens the browser's storage page for the game. -->
+        <activity android:name="com.google.androidbrowserhelper.trusted.ManageDataLauncherActivity" android:exported="false" android:excludeFromRecents="true">
+            <meta-data android:name="android.support.customtabs.trusted.MANAGE_SPACE_URL" android:value="@string/site" />
+        </activity>
         <activity android:name="com.google.androidbrowserhelper.trusted.WebViewFallbackActivity" android:exported="false" android:screenOrientation="sensorLandscape" android:configChanges="orientation|screenSize|keyboardHidden" />
+        <!-- Hands the splash picture to the browser. -->
+        <provider android:name="androidx.core.content.FileProvider" android:authorities="${applicationId}.files" android:grantUriPermissions="true" android:exported="false">
+            <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/splash_paths" />
+        </provider>
     </application>
 </manifest>
