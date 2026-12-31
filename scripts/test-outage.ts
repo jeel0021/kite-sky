@@ -12,6 +12,7 @@ process.on('unhandledRejection', (e) => { console.error(e); process.exit(1); });
 console.error = console.warn = () => {}; // the outage is reported in the log; here it is expected
 
 let broken = false;
+const spares: Store[] = [];
 const base = memoryStore(); base.shared = true;
 const flaky = new Proxy(base, { get: (o, k: keyof Store) => (typeof o[k] !== 'function' ? o[k] : async (...a: unknown[]) => {
   if (broken) throw new Error('ERR max requests limit exceeded');
@@ -20,7 +21,7 @@ const flaky = new Proxy(base, { get: (o, k: keyof Store) => (typeof o[k] !== 'fu
 }) });
 
 async function instance(name: string) {
-  const store = guarded(flaky, memoryStore()), hub = createHub(store, name), server = createServer(), wss = new WebSocketServer({ server });
+  const store = guarded(flaky, () => { const s = memoryStore(); spares.push(s); return s; }), hub = createHub(store, name), server = createServer(), wss = new WebSocketServer({ server });
   wss.on('connection', (ws) => hub.connect(ws));
   await new Promise<void>((r) => server.listen(0, r));
   return { store, url: `ws://localhost:${(server.address() as { port: number }).port}` };
@@ -57,5 +58,7 @@ const after = await rate(3);
 assert.ok(after.every((n) => n > 12 && n < 20), `one server flies each sky again: ${after.map((n) => n.toFixed(0))}`);
 assert.deepEqual([names(all[0]), names(all[1])], ['asha,bharat', 'asha,bharat'], 'they meet again');
 assert.ok(all.every((p) => (p.state.flyers.length <= MAX_PLAYERS)));
+assert.equal(spares.length, 4, 'each instance has thrown its memory of the outage away');
+for (const s of spares.slice(2)) assert.equal(await s.seated(), 0, 'and keeps nobody in the new one');
 console.log('outage: all checks passed');
 process.exit(0);

@@ -267,10 +267,11 @@ const PATIENCE = 2500, PAUSE = 5000;
  * that another instance was flying stood still. With this, after a few seconds of nothing but errors the instance flies its
  * terraces alone from memory, and looks every few seconds whether the database is back.
  */
-export function guarded(db: Store, spare: Store): Store {
+export function guarded(db: Store, fresh: () => Store): Store {
+  let spare = fresh();
   let failing = 0, until = 0, probing = false; // since when only errors came; when to try again
   const alone = () => until > 0;
-  const good = () => { if (alone()) console.warn('Kite Sky: the database answers again.'); failing = until = 0; };
+  const good = () => { if (alone()) { console.warn('Kite Sky: the database answers again.'); spare = fresh(); /* nothing about players stays behind in memory */ } failing = until = 0; };
   const bad = (e: unknown) => {
     failing ||= Date.now();
     if (Date.now() - failing < PATIENCE) return;
@@ -299,5 +300,5 @@ const g = globalThis as { __manjha?: { store: Store; instance: string } };
 export function shared() {
   const url = redisAddress(process.env);
   if (!url && !g.__manjha) console.warn('Kite Sky: REDIS_URL or KV_URL is not set. Scores and coins are NOT saved, and players on different server instances cannot meet.');
-  return (g.__manjha ??= { store: url ? guarded(redisStore(url), memoryStore()) : memoryStore(), instance: randomUUID().slice(0, 8) });
+  return (g.__manjha ??= { store: url ? guarded(redisStore(url), memoryStore) : memoryStore(), instance: randomUUID().slice(0, 8) });
 }
