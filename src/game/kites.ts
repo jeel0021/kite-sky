@@ -1,8 +1,8 @@
-// Paper kites: thin tissue that glows when the sun is behind it, bends on its bamboo, flutters, and tears when hurt.
+// Paper kites: thin tissue that glows when the sun is behind it, bends on its bamboo, and flutters.
 import * as THREE from 'three';
 import { artOf, kiteById, type Design } from './data';
 import { paintKite } from './textures';
-import { loadTexture, NOISE } from './env/materials';
+import { loadTexture } from './env/materials';
 
 const vertex = `
 uniform float time, bend, power; varying vec2 u; varying vec3 n, w; varying float dist;
@@ -12,23 +12,17 @@ void main(){
   float bow = bend * (0.22 + 0.10 * power);
   float ripple = sin(time * 17.0 + p.x * 7.0 + p.y * 9.0) * 0.022 + sin(time * 29.0 + p.y * 15.0) * 0.010;
   float loose = smoothstep(0.1, 0.8, wing + max(0.0, -p.y) * 0.5); // the lower edges are not tied to bamboo
-  p.z += -bow * wing * wing + ripple * loose * (0.6 + power);
-  vec3 no = normalize(vec3(2.0 * bow * p.x + cos(time * 17.0 + p.x * 7.0 + p.y * 9.0) * 0.14 * loose, cos(time * 17.0 + p.x * 7.0 + p.y * 9.0) * 0.16 * loose, 1.0));
+  p.z += -bow * wing * wing - 0.05 * bend * p.y * p.y + ripple * loose * (0.6 + power);
+  vec3 no = normalize(vec3(2.0 * bow * p.x + cos(time * 17.0 + p.x * 7.0 + p.y * 9.0) * 0.14 * loose, 0.1 * bend * p.y + cos(time * 17.0 + p.x * 7.0 + p.y * 9.0) * 0.16 * loose, 1.0));
   n = normalize(mat3(modelMatrix) * no);
   vec4 wp = modelMatrix * vec4(p, 1.0); w = wp.xyz;
   vec4 mv = viewMatrix * wp; dist = -mv.z;
   gl_Position = projectionMatrix * mv;
 }`;
 const fragment = `
-uniform sampler2D map, paper; uniform vec3 sun, sunDir, sky, haze; uniform float fog, damage, seed, glow; varying vec2 u; varying vec3 n, w; varying float dist;
-${NOISE}
+uniform sampler2D map, paper; uniform vec3 sun, sunDir, sky, haze; uniform float fog, glow; varying vec2 u; varying vec3 n, w; varying float dist;
 void main(){
   vec4 t = texture2D(map, u); if (t.a < 0.5) discard;
-  if (damage > 0.02) { // rips start at the rim and run inwards
-    float rim = 1.0 - (abs(u.x - 0.5) + abs(u.y - 0.5)) * 2.0;
-    float rip = noise2(u * 9.0 + seed) * 0.7 + noise2(u * 26.0 + seed) * 0.3;
-    if (rip < damage * 0.62 && rim < damage * 0.75) discard;
-  }
   vec3 view = normalize(cameraPosition - w), no = normalize(n); if (dot(no, view) < 0.0) no = -no;
   float front = max(dot(no, sunDir), 0.0), through = max(dot(-no, sunDir), 0.0);
   float behind = pow(max(dot(-view, sunDir), 0.0), 5.0);
@@ -42,8 +36,11 @@ void main(){
   #include <colorspace_fragment>
 }`;
 
+/** Where the line is tied: the bridle (kanna) runs from two places on the spine to one knot in front of the paper. In kite sizes. */
+export const KNOT = new THREE.Vector3(0, 0.16, 0.42), TIES = [new THREE.Vector3(0, 0.52, 0), new THREE.Vector3(0, -0.42, 0)] as const;
+
 export class KiteFactory {
-  private textures = new Map<string, THREE.Texture>();
+  private textures = new Map<string, { map: THREE.Texture; users: number }>();
   private geometry = new THREE.PlaneGeometry(2, 2, 14, 14);
   private tail = (() => { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array([0, -0.9, 0, -0.2, -1.22, 0.02, 0.2, -1.22, -0.02]), 3)); g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array([0.5, 0.45, 0.42, 0.3, 0.58, 0.3]), 2)); return g; })();
   private shared: Record<string, THREE.IUniform>;
@@ -60,28 +57,42 @@ export class KiteFactory {
 
   private texture(design: Design, apply: (t: THREE.Texture) => void) {
     const key = JSON.stringify(design), had = this.textures.get(key);
-    if (had) return apply(had);
+    if (had) { had.users++; apply(had.map); return key; }
     const made: THREE.Texture = new THREE.CanvasTexture(document.createElement('canvas'));
     made.image = paintKite(design, 384, () => (made.needsUpdate = true));
     made.colorSpace = THREE.SRGBColorSpace; made.anisotropy = 4;
-    this.textures.set(key, made);
+    const mine = { map: made, users: 1 };
+    this.textures.set(key, mine);
     apply(made);
     const art = artOf(design);
     if (art) loadTexture(`kite-${art}`, (t) => {
-      if (!this.alive()) return t.dispose();
-      this.textures.set(key, t);
-      apply(t);
+      if (!this.alive() || this.textures.get(key) !== mine) return t.dispose();
+      mine.map = t;
+      for (const m of this.wearing) if (m.uniforms.map.value === made) m.uniforms.map.value = t;
       made.dispose();
-    });
+    }, true, this.apart);
+    return key;
   }
 
-  mesh(design: Design, kiteId: string | null, seed = 0) {
+  /** The game is running: kites that come now belong to people who have just joined. */
+  apart = false;
+  private wearing = new Set<THREE.ShaderMaterial>();
+  /** People come and go all evening, each with a kite of their own: paper nobody flies any more is given back. A few are kept for the next kite. */
+  private release(key: string) {
+    const had = this.textures.get(key);
+    if (!had) return;
+    had.users--;
+    for (const [k, t] of this.textures) { if (this.textures.size <= 14) break; if (t.users <= 0) { t.map.dispose(); this.textures.delete(k); } }
+  }
+
+  mesh(design: Design, kiteId: string | null) {
     const material = new THREE.ShaderMaterial({
       vertexShader: vertex, fragmentShader: fragment, side: THREE.DoubleSide,
-      uniforms: { ...this.shared, map: { value: this.blank }, damage: { value: 0 }, bend: { value: 1 }, power: { value: 0 }, seed: { value: seed } },
+      uniforms: { ...this.shared, map: { value: this.blank }, bend: { value: 1 }, power: { value: 0 } },
     });
     const face = new THREE.Mesh(this.geometry, material);
-    this.texture(design, (t) => { material.uniforms.map.value = t; });
+    const key = this.texture(design, (t) => { material.uniforms.map.value = t; });
+    this.wearing.add(material); face.userData.gone = () => { this.wearing.delete(material); this.release(key); };
     face.add(new THREE.Mesh(this.tail, material)); // the little paper fin at the foot
     face.scale.setScalar(0.92 * (kiteId ? kiteById(kiteId).size : 1));
     return face;
@@ -115,7 +126,7 @@ export class KiteFactory {
   }
 
   dispose() {
-    for (const t of this.textures.values()) t.dispose();
+    for (const t of this.textures.values()) t.map.dispose();
     (this.shared.paper.value as THREE.Texture).dispose();
     this.blank.dispose(); this.geometry.dispose(); this.tail.dispose();
   }

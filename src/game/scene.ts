@@ -6,15 +6,16 @@ import { EYE, gaze, HAND, mulberry, nearest, round, sight, type KiteView, type V
 import { buildCity } from './env/city';
 import { Backdrop, STILL } from './env/backdrop';
 import type { Kind } from './env/batch';
-import { loadTexture, loads, makeMaterials, settled, wake, type MaterialName, type Tier } from './env/materials';
+import { late, loadTexture, loads, makeMaterials, settled, wake, type MaterialName, type Tier } from './env/materials';
 import { placeProps } from './env/props';
 import { SkyDome } from './env/sky';
-import { KiteFactory } from './kites';
+import { KiteFactory, KNOT, TIES } from './kites';
 import { CAST, People, POSE } from './people';
 import { Thread } from './thread';
 
-type KiteObj = { group: THREE.Group; face: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>; line: Thread; label?: THREE.Sprite; key: string; pos: THREE.Vector3; heading: number; seen: boolean; hurt: number; /** where another line saws on this one: how far along, how firmly we draw it, and whether it is the lower of the two */ hook: { p: THREE.Vector3; way: THREE.Vector3; t: number; far: number; push: number; k: number; on: boolean; under: boolean }; /** the body that flies it */ body: { who: number; flip: boolean; cuts: number; glad: number; hand: THREE.Vector3 | null } };
-type LooseObj = { face: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>; line: Thread; ring: THREE.Sprite; pos: THREE.Vector3; size: number; trail: THREE.Vector3[] };
+type KiteObj = { group: THREE.Group; face: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>; line: Thread; bridle: Thread; /** the knot the line is tied to */ knot: THREE.Vector3; /** how far the middle of the line hangs or trails off the straight way, in metres; and where that straight middle was */ belly: THREE.Vector3; mid: THREE.Vector3; /** the hand that holds the line */ grip: THREE.Vector3; loots: number; /** when it last caught a falling kite */ took: number; /** how fast the nose is seen to turn */ turn: number; label?: THREE.Sprite; key: string; pos: THREE.Vector3; heading: number; seen: boolean; hurt: number; /** where another line saws on this one: how far along, how firmly we draw it, and whether it is the lower of the two */ hook: { p: THREE.Vector3; /** how far it is bent there, as an angle seen from the eye */ bend: THREE.Vector3; t: number; far: number; k: number; on: boolean; under: boolean }; /** the body that flies it */ body: { who: number; flip: boolean; cuts: number; glad: number; hand: THREE.Vector3 | null } };
+/** A kite nobody holds. Once caught: by whom, how far up that line, from where, and how long ago. */
+type LooseObj = { face: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>; line: Thread; ring: THREE.Sprite; pos: THREE.Vector3; size: number; trail: THREE.Vector3[]; t: number; colours: string[]; age: number; by?: string; s?: number; from?: THREE.Vector3 };
 export type Quality = 'auto' | Tier;
 
 const FOV = 60;
@@ -142,6 +143,7 @@ export class Scene {
       this.scene.add(this.sparks, this.nose, this.camera);
       this.resize();
       await Promise.all([painting, settled(5000)]);
+      loads.onProgress = () => {}; // pictures that come later, like the kite of somebody who has just joined, are not part of getting ready
     });
   }
 
@@ -165,7 +167,8 @@ export class Scene {
       this.sharpen();
       while (this.back.update()) { await this.breath(); if (this.disposed) return; }
       this.ownLayers(); this.unload();
-      loads.onLoad = ((was) => () => { was?.(); if (!this.disposed) { this.renderer.shadowMap.needsUpdate = true; this.back.refresh(); } })(loads.onLoad); // a picture that comes late
+      this.factory.apart = true;
+      late.arrived = () => { if (!this.disposed) { this.renderer.shadowMap.needsUpdate = true; this.back.refresh(); } };
       progress(0.97);
       await rest(); if (this.disposed) return;
       this.hertz = await this.rate(); if (this.disposed) return;
@@ -254,6 +257,7 @@ export class Scene {
     void this.sky.heaven.begin(this.breath, () => !this.disposed).then(() => { if (!this.disposed) { this.sky.lightFromSky(); this.back.refresh(); } });
   };
   private placed = false;
+  private roof: { hx: number; hy: number; hz: number } = { hx: 0, hy: 0, hz: 0 };
   private eye = V();
   private draw() { this.renderer.render(this.scene, this.camera); }
 
@@ -380,15 +384,16 @@ export class Scene {
   }
 
   private newKite(f: KiteView, mine: boolean): KiteObj {
-    const group = new THREE.Group(), face = this.factory.mesh(f.design, f.kiteId, f.id.length * 7.3 + f.hx);
+    const group = new THREE.Group(), face = this.factory.mesh(f.design, f.kiteId);
     group.add(face);
     const line = new Thread(mine ? 40 : 24, mine
       ? { color: manjhaById(f.manjhaId).color, world: 0.006, minPx: 1.9, maxPx: 7, glint: 0.8 }
       : { color: new THREE.Color(manjhaById(f.manjhaId).color).lerp(new THREE.Color('#ffffff'), 0.35).getStyle(), world: 0.004, minPx: 1.15, maxPx: 3, opacity: 0.85, glint: 0.4 });
-    this.scene.add(group, line);
+    const bridle = new Thread(5, { color: '#f4e9dc', world: 0.004, minPx: 0.7, maxPx: 2, opacity: 0.8, glint: 0 });
+    this.scene.add(group, line, bridle);
     let label: THREE.Sprite | undefined;
     if (!mine) { label = nameTag(f.name, f.design.a); this.scene.add(label); }
-    return { group, face, line, label, key: JSON.stringify([mine || f.name, f.design, f.kiteId, f.manjhaId, mine]), pos: V(f.x, f.y, f.z), heading: f.heading, seen: true, hurt: 0, hook: { p: V(), way: V(), t: 0.5, far: 1, push: 0, k: 0, on: false, under: false }, body: { who: [...f.id].reduce((n, c) => (n * 31 + c.charCodeAt(0)) >>> 0, 7) % CAST, flip: false, cuts: f.cuts, glad: 0, hand: null } };
+    return { group, face, line, bridle, knot: V(f.x, f.y, f.z), belly: V(), mid: V(), grip: V(f.hx, f.hy, f.hz), loots: f.loots, took: -9, turn: 0, label, key: JSON.stringify([mine || f.name, f.design, f.kiteId, f.manjhaId, mine]), pos: V(f.x, f.y, f.z), heading: f.heading, seen: true, hurt: 0, hook: { p: V(), bend: V(), t: 0.5, far: 1, k: 0, on: false, under: false }, body: { who: [...f.id].reduce((n, c) => (n * 31 + c.charCodeAt(0)) >>> 0, 7) % CAST, flip: false, cuts: f.cuts + f.loots, glad: 0, hand: null } };
   }
 
   private drop(...list: (THREE.Object3D | undefined)[]) {
@@ -396,6 +401,7 @@ export class Scene {
       if (!o) continue;
       o.removeFromParent();
       o.traverse((c) => {
+        (c.userData.gone as (() => void) | undefined)?.();
         const m = c as THREE.Mesh, mat = m.material as (THREE.Material & { map?: THREE.Texture }) | undefined;
         if (c instanceof Thread) m.geometry.dispose(); // kite faces share one geometry, owned by the factory
         if (c instanceof THREE.Sprite && mat?.map !== this.ringMap) mat?.map?.dispose();
@@ -431,6 +437,7 @@ export class Scene {
   get yaw() { return this.look.yaw; }
   private facing = new THREE.Vector3();
   tug() { this.handKick = 1; }
+  shock() { this.shake = 1; }
 
   /** Drop resolution when frames come late, step by step; raise it again only when there is a lot of room. */
   private traded?: { fps: number; pixel: number };
@@ -462,7 +469,7 @@ export class Scene {
     this.time += dt;
     this.intro = Math.min(1, this.intro + dt / 2.2);
     const k = 1 - Math.exp(-dt * 16);
-    const mine = v.flyers.find((f) => f.id === me), base = mine ?? { hx: 0, hy: 0, hz: 0 };
+    const mine = v.flyers.find((f) => f.id === me), base = (this.roof = mine ?? this.roof); // for a moment without a place in the sky we stay on our roof: another roof means drawing the whole town again
     Thread.time.value = this.time;
     this.factory.time = this.time;
 
@@ -470,12 +477,13 @@ export class Scene {
     const eye = this.eye.set(base.hx + EYE.x, base.hy + EYE.y, base.hz + EYE.z), own = this.kites.get(me), flying = own && mine && !mine.down;
     const { pitch, yaw } = flying ? gaze(own.pos, eye) : { pitch: 0.06, yaw: 0 };
     const ease = 1 - (1 - this.intro) ** 3, p = -0.2 + (pitch + 0.2) * ease; // the game opens on the terrace, then looks up
-    const turn = this.intro < 1 ? 1 : 1 - Math.exp(-dt * 2.6); // the head turns, however far round the kite has gone
+    // The head follows the kite, however far round it goes, but not at once: first the kite is seen to fly off, and the further it gets the quicker we turn.
+    const gap = Math.hypot(round(this.look.yaw, yaw) - this.look.yaw, p - this.look.pitch), turn = this.intro < 1 ? 1 : 1 - Math.exp(-dt * (1.2 + 4 * gap));
     this.look.yaw += (round(this.look.yaw, yaw) - this.look.yaw) * turn; this.look.pitch += (p - this.look.pitch) * turn;
     this.focus += ((mine?.contact ? 1 : 0) - this.focus) * (1 - Math.exp(-dt * 3)); // lean in while lines are locked
     if (Math.abs(this.camera.fov - this.fov * (1 - 0.12 * this.focus)) > 0.01) { this.camera.fov = this.fov * (1 - 0.12 * this.focus); this.camera.updateProjectionMatrix(); }
     this.shake *= Math.exp(-dt * 5);
-    const sh = this.shake * 0.05 + (mine?.contact ? 0.006 + mine.tension * 0.004 : 0);
+    const sh = this.shake * 0.05 + (mine?.contact ? 0.0015 + mine.tension * 0.001 : 0);
     // Breathing and shaking turn the head a little; the eye itself stays in its place, because the town is a picture seen from there.
     this.camera.position.copy(eye);
     this.camera.rotation.set(this.look.pitch + Math.sin(this.time * 1.3) * 0.0022 + Math.cos(this.time * 53) * sh * 0.3, -this.look.yaw + Math.sin(this.time * 0.9) * 0.0022 + Math.sin(this.time * 47) * sh * 0.3, 0, 'YXZ');
@@ -491,31 +499,40 @@ export class Scene {
       const isMe = f.id === me;
       let o = this.kites.get(f.id);
       const key = JSON.stringify([isMe || f.name, f.design, f.kiteId, f.manjhaId, isMe]);
-      if (o && o.key !== key) { this.drop(o.group, o.line, o.label); o = undefined; }
+      if (o && o.key !== key) { this.drop(o.group, o.line, o.bridle, o.label); o = undefined; }
       if (!o) this.kites.set(f.id, (o = this.newKite(f, isMe)));
       o.seen = true;
-      o.group.visible = o.line.visible = !f.down;
+      o.group.visible = o.line.visible = o.bridle.visible = !f.down;
       if (o.label) o.label.visible = !f.down;
       const target = V(f.x, f.y, f.z);
       if (o.pos.distanceTo(target) > 25) o.pos.copy(target);
       o.pos.lerp(target, isMe ? 1 - Math.exp(-dt * 24) : k);
-      o.heading += Math.atan2(Math.sin(f.heading - o.heading), Math.cos(f.heading - o.heading)) * k;
+      const swing = Math.atan2(Math.sin(f.heading - o.heading), Math.cos(f.heading - o.heading)) * (isMe ? 1 - Math.exp(-dt * 24) : k);
+      o.heading += swing;
+      if (dt > 0) o.turn += (Math.max(-5, Math.min(5, swing / dt)) - o.turn) * (1 - Math.exp(-dt * 8));
       o.group.position.copy(o.pos); o.group.scale.setScalar(this.near(o.pos));
-      const buzz = f.contact ? Math.sin(this.time * 61) * 0.05 : 0;
+      const buzz = f.contact ? Math.sin(this.time * 61) * 0.015 : 0;
       o.group.lookAt(isMe ? this.camera.position : V(f.hx, f.hy + 1.6, f.hz + 1));
       o.group.rotateZ(o.heading * -1 + buzz);
-      o.group.rotateX(-0.16 + Math.min(0.3, f.tension * 0.2));
-      o.group.rotateY(Math.sin(this.time * 2.3 + f.hx) * 0.1);
+      // The bridle holds the nose towards the flyer. A tight line sets the paper square to the wind; on a slack one it lies down and rocks on its bow.
+      const slackness = Math.exp(-f.tension * 2.4), crooked = Math.abs(f.quirk);
+      o.group.rotateX(0.1 + 0.34 * slackness);
+      o.group.rotateY(Math.max(-0.4, Math.min(0.4, o.turn * 0.09)) + Math.sin(this.time * 2.3 + f.hx) * 0.16 * slackness + f.quirk * 0.28);
+      if (crooked) o.group.rotateZ(Math.sin(this.time * 6.1 + f.hx) * 0.13 * crooked); // badly balanced, it never holds still
+      const tied = (p: THREE.Vector3, out: THREE.Vector3) => out.copy(p).multiplyScalar(o.face.scale.x * o.group.scale.x).applyQuaternion(o.group.quaternion).add(o.pos);
+      tied(KNOT, o.knot);
+      o.bridle.lay((s, out) => { if (s === 0.5) out.copy(o.knot); else { tied(TIES[s < 0.5 ? 0 : 1], out); out.lerp(o.knot, s < 0.5 ? s * 2 : 2 - s * 2); } });
       o.hurt += ((100 - f.health) / 100 - o.hurt) * k;
       const u = o.face.material.uniforms;
-      u.damage.value = Math.max(0, o.hurt - 0.25); u.power.value += (Math.min(1, 0.6 * f.tension + 0.4 * f.power + f.vel * 0.02) - u.power.value) * k;
+      o.line.material.uniforms.worn.value = o.hurt; // a pench wears the line, not the paper
+      u.power.value += (Math.min(1, 0.6 * f.tension + 0.4 * f.power + f.vel * 0.02) - u.power.value) * k;
       o.label?.position.copy(o.pos);
 
       if (isMe) { ropes.push({ f, o, hand: grip }); continue; }
       // Their body does what their kite shows: arm over arm while they pull, open hands while line runs out, fists up after a cut.
       const b = o.body;
-      if (f.cuts > b.cuts) b.glad = this.time + 1.8;
-      b.cuts = f.cuts;
+      if (f.cuts + f.loots > b.cuts) b.glad = this.time + 1.8;
+      b.cuts = f.cuts + f.loots;
       const pulling = f.pull || f.power > 0.4 || f.slide > 3, reach = Math.sin(this.time * 15 + f.hx) > 0;
       const pose = f.down ? POSE.hold : this.time < b.glad ? POSE.cheer : f.dheel ? POSE.release : pulling && reach ? POSE.pull : POSE.hold;
       const man = { x: f.hx, y: f.hy + 0.06, z: f.hz + HAND.z - 0.3, who: b.who, tall: 1.76, phase: 0.6, pose, flip: b.flip };
@@ -533,34 +550,46 @@ export class Scene {
       if (top && low && top.renderOrder < low.renderOrder) top.renderOrder = low.renderOrder + 0.01;
     }
     for (const { f, o, hand } of ropes) {
-      const len = hand.distanceTo(o.pos), end = o.pos, { p, t, k: held } = o.hook;
-      const slack = Math.max(0.004, 0.044 * Math.exp(-f.tension * 3)) * (1 - held * 0.7), drift = v.wind.x * 0.007 * Math.exp(-f.tension * 1.5) * (1 - held);
-      const hum = f.contact ? 0.0009 * len : f.power > 0.5 ? 0.02 * f.power : 0, time = this.time;
+      o.grip.copy(hand); if (f.loots > o.loots) o.took = this.time; o.loots = f.loots;
+      const end = o.knot, len = hand.distanceTo(end), { p, t, k: held } = o.hook;
       const flat = Math.hypot(end.x - hand.x, end.z - hand.z) || 1, ax = (hand.z - end.z) / flat, az = (end.x - hand.x) / flat; // sideways, whichever way the line runs
+      // The belly of the line. Its own weight bends it, less the harder the kite pulls; loose line bends it further, by as much as those metres
+      // take up in a shallow bow (3/8 of length times slack, squared); and the air holds it back when the kite darts off.
+      const firm = 0.14 + Math.max(0, f.tension), hang = Math.min(0.17 * len, Math.hypot((0.0022 * len * len) / 50 / firm, Math.sqrt(0.375 * len * f.slack)));
+      bent.addVectors(hand, end).multiplyScalar(0.5);
+      const trail = V().subVectors(o.mid, bent); o.mid.copy(bent);
+      if (dt > 0 && trail.length() < 8) { const way = V().subVectors(end, hand).divideScalar(len); trail.addScaledVector(way, -trail.dot(way)).multiplyScalar((0.0008 * len) / firm / dt).clampLength(0, 0.012 * len); } else trail.set(0, 0, 0);
+      const sway = v.wind.x * 0.3 * hang; trail.x += sway * ax; trail.z += sway * az; trail.y -= (hang * flat) / len;
+      o.belly.lerp(trail, 1 - Math.exp(-dt * (4 + 7 * f.tension)));
       const look = o.line.material.uniforms; // a line in a pench stands out
       look.minPx.value = f.id === me ? 1.9 : 1.15 + held * 0.9; look.opacity.value = f.id === me ? 1 : 0.85 + held * 0.15;
       look.under.value.y = o.hook.under ? held : 0;
       o.line.lay((s, out) => {
-        const bow = Math.sin(Math.PI * s);
-        out.lerpVectors(hand, end, s);
-        out.y -= bow * len * slack; const off = bow * len * drift + (hum ? Math.sin(s * 34 - time * 70) * hum * bow : 0); out.x += off * ax; out.z += off * az;
-        if (held > 0.01) { if (s < t) bent.lerpVectors(hand, p, s / t); else bent.lerpVectors(p, end, (s - t) / (1 - t)); out.lerp(bent, held); }
+        const bow = 4 * s * (1 - s);
+        out.lerpVectors(hand, end, s).addScaledVector(o.belly, bow);
+        if (held > 0.01) { // hooked, it hangs in two shorter bows, one on each side of the other line
+          const near = s < t, part = near ? t : 1 - t, q = near ? s / t : (s - t) / (1 - t);
+          if (near) bent.lerpVectors(hand, p, q); else bent.lerpVectors(p, end, q);
+          out.lerp(bent.addScaledVector(o.belly, 4 * q * (1 - q) * part * part), held);
+        }
       }, t);
     }
     const lead = this.kites.get(me); // a small arrow ahead of our kite's nose: this is where a pull will take it
-    this.nose.visible = !!(lead && flying);
+    this.nose.visible = !!(lead && flying && !mine.rise);
     if (lead) { this.nose.quaternion.copy(lead.group.quaternion); this.nose.scale.copy(lead.group.scale); this.nose.position.set(0, 1.75 * lead.group.scale.y, 0).applyQuaternion(lead.group.quaternion).add(lead.pos); }
-    for (const [id, o] of this.kites) if (!o.seen) { this.drop(o.group, o.line, o.label); this.kites.delete(id); }
+    for (const [id, o] of this.kites) if (!o.seen) { this.drop(o.group, o.line, o.bridle, o.label); this.kites.delete(id); }
     this.people.update(dt, fliers);
-    this.moveLoose(v, k, dt);
+    this.moveLoose(v, me, k, dt);
+    this.moveCatches(v, me, dt);
     this.moveSparks(v, dt);
+    this.moveBits(dt);
     this.moveFlag(v);
     this.moveSkyLife(dt);
   }
 
   /**
-   * Where lines saw at each other both are bent through one place in the world, a hand's breadth apart in depth: the line
-   * the rules call `over` nearer to us, the other just behind it. The place glides, so neither line ever jumps.
+   * Where lines saw at each other both are bent a little towards one place, a hand's breadth apart in depth: the line
+   * the rules call `over` nearer to us, the other just behind it. The bend glides, so neither line ever jumps.
    */
   private crossLines(v: View, me: string, ropes: Rope[], dt: number) {
     const hooks = this.hooks; hooks.length = 0;
@@ -570,20 +599,22 @@ export class Scene {
     for (const c of v.contacts) {
       const a = ropes.find((r) => r.f.id === c.a), b = ropes.find((r) => r.f.id === c.b);
       if (!a || !b) continue;
-      const a0 = off(a.hand), a1 = off(a.o.pos), b0 = off(b.hand), b1 = off(b.o.pos), hit = sight(a0, a1, b0, b1);
-      const push = Math.max(-1, Math.min(1, b.f.tension + b.f.slide * 0.06 - a.f.tension - a.f.slide * 0.06)), shiver = Math.sin(this.time * 58) * 0.0025;
-      // Seen from here they cross at this place. When the drawn lines just miss each other, both lean over to where the rules say they touch.
+      const a0 = off(a.hand), a1 = off(a.o.knot), b0 = off(b.hand), b1 = off(b.o.knot), hit = sight(a0, a1, b0, b1);
+      const push = Math.max(-1, Math.min(1, b.f.tension + b.f.slide * 0.06 - a.f.tension - a.f.slide * 0.06));
+      // Seen from here they cross at this place. When the drawn lines just miss each other, both lean over a little to where the rules say they touch.
       const way = (hit ? a0.clone().lerp(a1, hit[0]) : V(c.x, c.y, c.z).sub(eye)).normalize();
       const ta = hit ? hit[0] : nearest(way, a0, a1)[0], tb = hit ? hit[1] : nearest(way, b0, b1)[0];
       const far = Math.max(0.6, (a0.lerp(a1, ta).length() + b0.lerp(b1, tb).length()) / 2);
       const side = Math.max(-1, Math.min(1, (right.dot(b1) / b1.length() - right.dot(a1) / a1.length()) * 8)); // fades through nothing when the kites pass each other
+      // The bend is measured from each line's own straight way and is only ever slight. Seen from far to the side the two may not
+      // quite touch; that is better than a line with a corner in it, tied to a place it does not pass.
+      const na = V().lerpVectors(a.hand, a.o.knot, ta).sub(eye).normalize(), nb = V().lerpVectors(b.hand, b.o.knot, tb).sub(eye).normalize(), both = na.clone().add(nb).multiplyScalar(0.5);
       [a, b].forEach((r, i) => {
         const h = r.o.hook, t = Math.min(0.97, Math.max(0.03, i ? tb : ta)), k = was.has(h) ? soft : 1;
-        h.t += (t - h.t) * k; h.far += (far - h.far) * k; h.push += (push * side - h.push) * k;
-        h.way.lerp(way, k).normalize();
+        h.t += (t - h.t) * k; h.far += (far - h.far) * k;
+        h.bend.lerp(both.clone().sub(i ? nb : na).addScaledVector(right, push * side * 0.022).clampLength(0, 0.045), k);
         h.under = c.over !== r.f.id;
-        const d = h.far * (h.under ? 1.004 : 0.996);
-        h.p.copy(eye).addScaledVector(h.way, d).addScaledVector(right, d * h.push * 0.022); h.p.y += d * shiver;
+        h.p.lerpVectors(r.hand, r.o.knot, h.t).sub(eye).normalize().add(h.bend).normalize().multiplyScalar(h.far * (h.under ? 1.004 : 0.996)).add(eye);
         h.on = true;
       });
       const mine = a.f.id === me || b.f.id === me, seen = b.f.id === me ? b : a;
@@ -630,23 +661,27 @@ export class Scene {
   /** On a long line a kite would shrink to a dot: from 80 m on it keeps the size it has there. */
   private near(p: THREE.Vector3) { return Math.max(1, p.distanceTo(this.camera.position) / 80); }
 
-  private moveLoose(v: View, k: number, dt: number) {
+  private moveLoose(v: View, me: string, k: number, dt: number) {
     const alive = new Set(v.loose.map((l) => l.id));
     for (const l of v.loose) {
       let m = this.loose.get(l.id);
       if (!m) {
-        const face = this.factory.mesh(l.design, null, l.id), line = new Thread(14, { color: '#f4e9dc', minPx: 1, maxPx: 2, opacity: 0.8 }), pos = V(l.x, l.y, l.z);
+        const face = this.factory.mesh(l.design, null), line = new Thread(14, { color: '#f4e9dc', minPx: 1, maxPx: 2, opacity: 0.8 }), pos = V(l.x, l.y, l.z);
         const ring = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.ringMap, transparent: true, depthTest: false, sizeAttenuation: false, toneMapped: false, fog: false }));
         ring.renderOrder = 6;
         face.position.copy(pos);
-        face.material.uniforms.damage.value = 0.22; face.material.uniforms.power.value = 1;
-        this.loose.set(l.id, (m = { face, line, ring, pos, size: face.scale.x, trail: Array.from({ length: 14 }, () => pos.clone()) }));
+        face.material.uniforms.power.value = 1;
+        this.loose.set(l.id, (m = { face, line, ring, pos, t: l.t, colours: [], age: 0, size: face.scale.x, trail: Array.from({ length: 14 }, () => pos.clone()) }));
         this.scene.add(face, line, ring);
       }
       m.pos.lerp(V(l.x, l.y, l.z), k);
       m.face.position.copy(m.pos); m.face.scale.setScalar(m.size * this.near(m.pos)); m.ring.position.copy(m.pos);
-      m.ring.scale.setScalar(0.085 + Math.sin(this.time * 6) * 0.006); m.ring.material.rotation = this.time * 0.9;
-      m.face.rotation.set(Math.sin(l.t * 2.6) * 0.9 - 0.4, Math.sin(l.t * 1.7) * 0.9, l.t * 1.5 + Math.sin(l.t * 2) * 1.1);
+      m.t = l.t; m.colours = [l.design.a, l.design.b];
+      // The ring closes and turns green as our line comes near: a little more, and it is ours.
+      const own = this.kites.get(me), eye = this.camera.position, gap = own?.line.visible ? nearest(m.pos.clone().sub(eye), own.grip.clone().sub(eye), own.knot.clone().sub(eye))[1] : 9, close = Math.max(0, 1 - gap / 0.16);
+      m.ring.scale.setScalar(0.085 - close * 0.02 + Math.sin(this.time * (6 + close * 10)) * 0.006); m.ring.material.rotation = this.time * (0.9 + close * 3); m.ring.material.color.set('#ffffff').lerp(this.green, close);
+      // It comes down like a leaf: it slides to one side with that wing low, stops, and slides back.
+      m.face.rotation.set(-0.75 + Math.cos(l.t * 3.8) * 0.35, Math.sin(l.t * 1.9) * 0.75, Math.sin(l.t * 1.9 + 0.6) * 0.9 + l.t * 0.5);
       m.trail[0].copy(m.pos);
       for (let i = 1; i < m.trail.length; i++) {
         const q = m.trail[i]; q.y -= dt * 2.2; q.x -= (v.wind.x * 1.5 * Math.cos(l.out) + 1.2 * Math.sin(l.out)) * dt; q.z += (1.2 * Math.cos(l.out) - v.wind.x * 1.5 * Math.sin(l.out)) * dt;
@@ -656,7 +691,83 @@ export class Scene {
       const trail = m.trail;
       m.line.lay((s, o) => o.copy(trail[Math.min(13, Math.round(s * 13))]));
     }
-    for (const [id, m] of this.loose) if (!alive.has(id)) { this.drop(m.face, m.line, m.ring); this.loose.delete(id); }
+    for (const [id, m] of this.loose) if (!alive.has(id)) {
+      this.loose.delete(id);
+      if (m.t < 29.5 && m.pos.y > -3.5) this.catches.push(m); else this.drop(m.face, m.line, m.ring);
+    }
+  }
+
+  /** A caught kite: it snaps to the line that touched it, runs down it round and round, and bursts into bits of paper in the hand. */
+  private moveCatches(v: View, me: string, dt: number) {
+    const eye = this.camera.position, off = (p: THREE.Vector3) => p.clone().sub(eye);
+    this.catches = this.catches.filter((c) => {
+      c.age += dt;
+      if (!c.by) { // who has just taken one, and whose line is nearest? The news can come a moment later than the kite goes.
+        let best = 9;
+        for (const f of v.flyers) {
+          const o = this.kites.get(f.id);
+          if (!o || !o.line.visible || this.time - o.took > 0.9) continue;
+          const [at, gap] = nearest(off(c.pos), off(o.grip), off(o.knot));
+          if (gap < best) { best = gap; c.by = f.id; c.s = Math.max(0.12, at); }
+        }
+        if (c.by) { this.kites.get(c.by)!.took = -9; c.age = 0; c.from = c.pos.clone(); this.burst(c.pos, c.colours, 16); }
+        else if (c.age > 0.6) { this.drop(c.face, c.line, c.ring); return false; }
+        else return true;
+      }
+      const o = this.kites.get(c.by), mine = c.by === me, last = mine ? 1.35 : 1.1, u = Math.min(1, c.age / last);
+      if (!o || !o.line.visible || u >= 1) { this.burst(c.pos, c.colours, mine ? 46 : 20); this.drop(c.face, c.line, c.ring); return false; }
+      const grab = 1 - (1 - Math.min(1, c.age / 0.16)) ** 3, w = Math.max(0, (u - 0.16) / 0.84), run = w * w * (3 - 2 * w), s = c.s! * (1 - run) + 0.005, on = this.point.lerpVectors(o.grip, o.knot, s).addScaledVector(o.belly, 4 * s * (1 - s));
+      const far = on.distanceTo(eye), wide = Math.min(0.7, far * 0.02) * grab * (1 - run), turn = c.age * 15;
+      on.addScaledVector(this.side.setFromMatrixColumn(this.camera.matrixWorld, 0), Math.cos(turn) * wide).addScaledVector(this.side.setFromMatrixColumn(this.camera.matrixWorld, 1), Math.sin(turn) * wide);
+      c.pos.lerpVectors(c.from!, on, grab);
+      // Into our own hand it shrinks as it comes, or it would fill the view.
+      const size = c.size * this.near(c.pos) * (1 + 0.35 * Math.sin(Math.min(1, c.age / 0.3) * Math.PI)), fit = Math.min(size, 0.12 * Math.max(0.6, c.pos.distanceTo(eye)));
+      c.face.position.copy(c.pos); c.face.scale.setScalar(fit); c.face.quaternion.copy(this.camera.quaternion); c.face.rotateZ(turn * 0.7); c.face.rotateY(Math.sin(turn) * 0.7);
+      c.ring.position.copy(c.pos); c.ring.scale.setScalar(0.07 + c.age * 0.5); c.ring.material.color.copy(this.green); c.ring.material.opacity = Math.max(0, 1 - c.age * 3.2);
+      c.trail[0].copy(c.pos);
+      const link = Math.min(0.62, 0.012 * c.pos.distanceTo(eye) + 0.03);
+      for (let i = 1; i < c.trail.length; i++) { const q = c.trail[i], d = q.distanceTo(c.trail[i - 1]); if (d > link) q.lerp(c.trail[i - 1], 1 - link / d); }
+      c.line.lay((q, out) => out.copy(c.trail[Math.min(13, Math.round(q * 13))]));
+      return true;
+    });
+  }
+  private catches: LooseObj[] = [];
+  private green = new THREE.Color('#7dff9b');
+  private point = new THREE.Vector3();
+  private side = new THREE.Vector3();
+
+  /** Bits of kite paper in the air. They keep one size on screen, near or far. */
+  private bits?: { points: THREE.Points<THREE.BufferGeometry, THREE.PointsMaterial>; list: { v: THREE.Vector3; life: number }[]; next: number };
+  private burst(at: THREE.Vector3, colours: string[], count: number) {
+    if (!this.bits) {
+      const n = 120, g = new THREE.BufferGeometry();
+      for (const name of ['position', 'color']) g.setAttribute(name, new THREE.BufferAttribute(new Float32Array(n * 3).fill(name === 'color' ? 1 : -500), 3).setUsage(THREE.DynamicDrawUsage));
+      const points = new THREE.Points(g, new THREE.PointsMaterial({ size: 5, sizeAttenuation: false, vertexColors: true, depthTest: false, transparent: true, toneMapped: false, fog: false }));
+      points.frustumCulled = false; points.renderOrder = 12;
+      this.bits = { points, list: Array.from({ length: n }, () => ({ v: V(), life: 0 })), next: 0 };
+      this.scene.add(points);
+    }
+    const { points, list } = this.bits, pos = points.geometry.getAttribute('position'), col = points.geometry.getAttribute('color'), far = at.distanceTo(this.camera.position), tint = new THREE.Color();
+    points.material.size = 5 * this.renderer.getPixelRatio();
+    for (let i = 0; i < count; i++) {
+      const k = this.bits.next = (this.bits.next + 1) % list.length;
+      list[k].life = 0.7 + Math.random() * 0.7; list[k].v.set(Math.random() - 0.5, Math.random() - 0.25, Math.random() - 0.5).normalize().multiplyScalar(far * (0.12 + Math.random() * 0.4));
+      pos.setXYZ(k, at.x, at.y, at.z); tint.set(colours[i % 3 ? i % 2 : 0] ?? '#ffd23f'); col.setXYZ(k, tint.r, tint.g, tint.b);
+    }
+    col.needsUpdate = true;
+  }
+  private moveBits(dt: number) {
+    if (!this.bits) return;
+    const { points, list } = this.bits, pos = points.geometry.getAttribute('position');
+    points.visible = false;
+    list.forEach((b, i) => {
+      if (b.life <= 0) return;
+      points.visible = true; b.life -= dt;
+      const reach = b.v.length(); b.v.multiplyScalar(Math.exp(-dt * 2.4)); b.v.y -= dt * reach * 0.9; // light paper: soon slow, then it sinks
+      if (b.life <= 0) pos.setXYZ(i, 0, -500, 0);
+      else pos.setXYZ(i, pos.getX(i) + (b.v.x + Math.sin(this.time * 9 + i) * reach * 0.25) * dt, pos.getY(i) + b.v.y * dt, pos.getZ(i) + b.v.z * dt);
+    });
+    pos.needsUpdate = true;
   }
 
   private moveSparks(v: View, dt: number) {
@@ -716,7 +827,7 @@ export class Scene {
       for (const x of [...Object.values(m), ...Object.values(m.uniforms ?? {}).map((u) => u.value)]) if ((x as THREE.Texture)?.isTexture) into.add(x as THREE.Texture);
   }
 
-  dispose() { this.disposed = true; if (!this.working) this.clear(); }
+  dispose() { this.disposed = true; loads.onProgress = late.arrived = () => {}; if (!this.working) this.clear(); }
 
   private clear() {
     this.canvas.removeEventListener('webglcontextrestored', this.restore);

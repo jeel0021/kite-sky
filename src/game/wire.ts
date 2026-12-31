@@ -4,15 +4,15 @@
 import type { Ev, KiteView, View } from './sim';
 
 const WHO = ['name', 'bot', 'hx', 'hy', 'hz', 'kiteId', 'manjhaId', 'design'] as const;
-const LIVE = ['x', 'y', 'z', 'heading', 'len', 'tension', 'slide', 'power', 'vel', 'health', 'el', 'az', 'ack', 'spin', 'held', 'dheel', 'pull', 'contact', 'foe', 'down', 'score', 'cuts', 'loots', 'lost', 'rise', 'risk'] as const;
+const LIVE = ['x', 'y', 'z', 'heading', 'len', 'tension', 'slide', 'power', 'vel', 'health', 'el', 'az', 'ack', 'spin', 'held', 'dheel', 'pull', 'contact', 'foe', 'down', 'score', 'cuts', 'loots', 'lost', 'rise', 'risk', 'turn', 'u', 'v', 'slack', 'quirk', 'strain'] as const; // full: 32 fields is all the bits there are. // new fields go at the end: browsers with yesterday's game skip what they do not know
 type Known = Pick<KiteView, (typeof WHO)[number]>;
 type AllSent = Exclude<keyof KiteView, 'id' | (typeof WHO)[number] | (typeof LIVE)[number]> extends never ? true : never;
 const allSent: AllSent = true; void allSent; // a new field in KiteView has to be added to one of the two lists
 
 /** Only a kite's own player needs these at every step; nobody plays a computer neighbour, so theirs wait for the full picture. */
-const OWN = new Set<string>(['el', 'az', 'ack', 'spin', 'held', 'rise', 'risk']);
+const OWN = new Set<string>(['el', 'az', 'ack', 'spin', 'held', 'rise', 'risk', 'turn', 'u', 'v', 'strain']);
 /** Seen only as a slight bend or shake: for computer neighbours a small change is not worth sending. */
-const ROUGH: Record<string, number> = { tension: 60, power: 80, slide: 600, vel: 600 };
+const ROUGH: Record<string, number> = { tension: 60, power: 80, slide: 600, vel: 600, slack: 100 };
 
 type Loose = View['loose'][number];
 type Value = number | string;
@@ -72,7 +72,7 @@ export function unpacker() {
     n = p.n;
     return {
       t: p.t, wind: { x: p.w[0], s: p.w[1] }, flag: { x: p.w[2], s: p.w[3] }, contacts: p.c ?? [],
-      flyers: who.map((f, i) => ({ ...f, ...Object.fromEntries(LIVE.map((k, j) => { const x = rows[i][j]; return [k, typeof x === 'string' ? x : FLAGS.has(k) ? !!x : x / 1000]; })) }) as KiteView),
+      flyers: who.map((f, i) => ({ ...f, ...Object.fromEntries(LIVE.map((k, j) => { const x = rows[i][j] ?? 0; return [k, typeof x === 'string' ? x : FLAGS.has(k) ? !!x : x / 1000]; })) }) as KiteView),
       loose: (p.l ?? []).filter(([id]) => loose.has(String(id))).map(([id, x, y, z, t, out]) => ({ id, x, y, z, t, out, design: loose.get(String(id))! })),
     };
   };

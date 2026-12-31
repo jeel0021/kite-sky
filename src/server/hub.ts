@@ -105,6 +105,7 @@ export function createHub(store: Store, instance: string, max = MAX_ONLINE) {
       if (Date.now() - m.seen < STALE || here.has(id)) live.set(id, m); // a slow database must not throw out people who are talking to us
       else void store.dropMember(room.key, id).catch(console.error);
     }
+    for (const c of room.clients.values()) if (!live.has(c.id)) live.set(c.id, c.member); // whoever talks to us is here, whatever the database remembers
     room.pids = new Map([...live].map(([id, m]) => [id, m.pid]));
     room.remote = [...live.values()].some((m) => m.inst !== instance);
     for (const f of [...world.flyers.values()]) if (!f.bot && !live.has(f.id)) world.flyers.delete(f.id);
@@ -201,7 +202,14 @@ export function createHub(store: Store, instance: string, max = MAX_ONLINE) {
   }
 
   /** The number goes up when server and browser, or two servers, learn a new way to talk. */
-  const skies = (terrace: number) => Array.from({ length: Math.ceil(max / MAX_PLAYERS) + 1 }, (_, n) => `v4-${terrace}-${n}`);
+  const skies = (terrace: number) => Array.from({ length: Math.ceil(max / MAX_PLAYERS) + 1 }, (_, n) => `v5-${terrace}-${n}`);
+  /** Where this player can fly. Without the database we cannot know how full the shared terraces are, so newcomers get one of our own;
+   *  whoever was already flying here goes back to their sky. */
+  const choices = (terrace: number, id: string) => {
+    if (!store.alone?.()) return skies(terrace);
+    const theirs = [...ready.values()].filter((r) => r.terrace === terrace && r.world?.flyers.has(id)).map((r) => r.key);
+    return theirs.length ? theirs : skies(terrace).map((k) => `${k}-${instance}`);
+  };
 
   return {
     connect(ws: WebSocket) {
@@ -226,14 +234,14 @@ export function createHub(store: Store, instance: string, max = MAX_ONLINE) {
             const id = hash(`${m.secret}:${m.tab}`).slice(0, 8);
             if (gone) return;
             // Few trips to the database, side by side: it may be far away, and many people come at once.
-            const [wallet, name, quiet] = await Promise.all([store.shared ? store.wallet(pid) : null, nameFor(store, pid, m.name), store.quiet(pid)]);
+            const [wallet, name, quiet] = await Promise.all([store.shared && !store.alone?.() ? store.wallet(pid) : null, nameFor(store, pid, m.name), store.quiet(pid)]);
             const owned = (item: string) => (!wallet || wallet.items.includes(item) ? item : ''); // with a database, players can only fly what they have bought
             const kite = kiteById(owned(String(m.kiteId)));
             const profile: Profile = { name, kiteId: kite.id, manjhaId: manjhaById(owned(String(m.manjhaId))).id, design: cleanDesign(m.design, kite.design) };
             if (profile.design?.text && quiet) profile.design.text = '';
             if (gone) return;
             const member: Member = { profile, pid, inst: instance, seen: Date.now(), since: Date.now() };
-            const place = await store.enter(skies(terrace), id, JSON.stringify(member), MAX_PLAYERS, max);
+            const place = await store.enter(choices(terrace, id), id, JSON.stringify(member), MAX_PLAYERS, max);
             if (!place) { ws.send('{"type":"full"}'); ws.close(1013); return; }
             if (gone) { if (left) await store.dropMember(place.room, id); return; }
             if (place.before) member.said = (JSON.parse(place.before) as Member).said; // a reconnect does not reset the pause
@@ -249,11 +257,11 @@ export function createHub(store: Store, instance: string, max = MAX_ONLINE) {
         } else if (m?.type === 'taunt' && room && client) {
           taunt(room, client, m.n);
         } else if (m?.type === 'input' && room && client) {
-          const input: Input = { tugs: Number(m.tugs) || 0, pull: m.pull === true, dheel: m.dheel === true, reel: Number(m.reel) || 0, seq: Number.isInteger(m.seq) ? m.seq : undefined };
+          const input: Input = { tugs: Number(m.tugs) || 0, pull: m.pull === true, dheel: m.dheel === true, land: m.land === true, reel: Number(m.reel) || 0, seq: Number.isInteger(m.seq) ? m.seq : undefined };
           if (room.world) applyInput(room.world, client.id, input);
           else {
             const had = room.pressed.get(client.id); // taps and reeling add up, the rest is as it is now
-            room.pressed.set(client.id, had ? { ...input, tugs: had.tugs + input.tugs, reel: had.reel + input.reel } : input);
+            room.pressed.set(client.id, had ? { ...input, tugs: had.tugs + input.tugs, reel: had.reel + input.reel, land: had.land || input.land } : input);
           }
         }
       });

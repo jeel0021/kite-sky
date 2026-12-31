@@ -220,4 +220,98 @@ for (const kite of KITES) {
   assert.ok(front && !front.back && front.t < 0.3 && !front.warned, `from the front: ${JSON.stringify(front)}`);
   assert.ok(back && back.back && back.t > BACK_TIME - 0.1 && back.warned > BACK_TIME - 0.1, `from behind: ${JSON.stringify(back)}`);
 }
+// A kite has weight and flies on a dome.
+{
+  const make = () => Object.assign(aloft(addFlyer(createWorld(TERRACES[0], 1), 'me', { name: 'Me', kiteId: 'gulab', manjhaId: 'saada' })), { az: 0, el: 0.6, len: 60, heading: 0 });
+  const calm = { x: 0, s: 1 }, dt = 1 / 120;
+  // Flown straight on, it follows a great circle: the plane through the hand that it started in.
+  const f = make(); f.heading = Math.PI / 2; f.sinceTug = 0;
+  const dir = () => [Math.cos(f.el) * Math.sin(f.az), Math.sin(f.el), Math.cos(f.el) * Math.cos(f.az)];
+  const nose = () => { const s = Math.sin(f.heading), c = Math.cos(f.heading); return [s * Math.cos(f.az) - c * Math.sin(f.el) * Math.sin(f.az), c * Math.cos(f.el), -s * Math.sin(f.az) - c * Math.sin(f.el) * Math.cos(f.az)]; };
+  const cross = (a: number[], b: number[]) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  const plane = cross(dir(), nose());
+  let off = 0;
+  for (let i = 0; i < 120 * 3; i++) {
+    const el = f.el, az = f.az; f.sinceTug = 0; f.vel = 14; fly(f, calm, dt);
+    // Only the dome is tested here, so the climb comes from the nose alone, without lift and weight.
+    f.el = el + ((f.az - az) * Math.cos(el)) / Math.tan(f.heading); f.v = 0;
+    off = Math.max(off, Math.abs(dir().reduce((n, x, j) => n + x * plane[j], 0)));
+  }
+  assert.ok(f.az > 0.5 && off < 0.03, `straight on is a great circle (${f.az.toFixed(2)} round, off by ${off.toFixed(3)})`);
+  // The turn starts gently, a pull stops it quickly, and it goes the way the nose leans.
+  for (const way of [-1, 1]) {
+    const g = make(); g.heading = way * 0.6; g.spin = -way; g.sinceTug = 0.31;
+    fly(g, calm, dt); const first = Math.abs(g.turn); for (let i = 0; i < 120; i++) fly(g, calm, dt);
+    assert.equal(Math.sign(g.turn), way, 'the nose falls to the side it leans to'); assert.ok(first < 0.2 && Math.abs(g.turn) > 1.2, 'slowly at first');
+    applyTo(g, { ...still(), tugs: 1 }); for (let i = 0; i < 24; i++) fly(g, calm, dt);
+    assert.ok(Math.abs(g.turn) < 0.12, `a pull stops the turn (${g.turn.toFixed(2)})`);
+  }
+  // It gathers speed and loses it; it never jumps to another course.
+  const h = make(); h.heading = 1.2; let was = { u: h.u, v: h.v }, jump = 0;
+  for (let i = 0; i < 240; i++) { if (i === 60) h.heading = -1.2; applyTo(h, { ...still(), pull: true }); fly(h, calm, dt); jump = Math.max(jump, Math.hypot(h.u - was.u, h.v - was.v)); was = { u: h.u, v: h.v }; }
+  assert.ok(jump < 1.5, `no jump in speed (${jump.toFixed(2)} m/s in a step)`);
+}
+// The line: dheel hangs loose line in the air, a pull takes it in before the kite feels all of it, and the wind draws it straight again.
+{
+  const make = () => Object.assign(aloft(addFlyer(createWorld(TERRACES[0], 1), 'me', { name: 'Me', kiteId: 'gulab', manjhaId: 'saada' })), { az: 0, el: 0.7, len: 60, heading: 0 });
+  const run = (f: ReturnType<typeof make>, s: number, input: object, wind = 1) => { for (let i = 0; i < s * 120; i++) { applyTo(f, { ...still(), ...input }); fly(f, { x: 0, s: wind }, 1 / 120); } return f; };
+  const f = run(make(), 2, { dheel: true }), hung = f.slack, soft = f.tension;
+  assert.ok(hung > 0.4 && hung < 2, `dheel leaves line hanging (${hung.toFixed(2)} m)`);
+  assert.ok(run(make(), 2, { dheel: true }, 0.5).slack > hung * 1.3, 'more of it in a weak wind');
+  const loose = { ...f }, taut = { ...f, slack: 0 }, len = f.len;
+  applyTo(loose, { ...still(), tugs: 1 }); applyTo(taut, { ...still(), tugs: 1 });
+  assert.ok(loose.vel < taut.vel * 0.85 && loose.len > taut.len && loose.slack < hung, 'a tug on a loose line moves the kite less');
+  const pulled = run({ ...f }, 0.5, { pull: true }); assert.ok(pulled.slack < 0.06 && pulled.tension > soft * 1.5, 'a pull makes it tight');
+  run(f, 3, {}); assert.ok(f.slack < 0.05 && Math.abs(f.len - len - hung) < 0.1, `held, no line is lost or made (${(f.len - len).toFixed(2)} m)`);
+}
+// A free kite spins quickly; a full turn takes about two seconds in an ordinary wind.
+{
+  const turnTime = (dheel: boolean) => { const f = Object.assign(aloft(addFlyer(createWorld(TERRACES[0], 1), 'me', { name: 'Me', kiteId: 'gulab', manjhaId: 'saada' })), { len: 50, el: 0.7, heading: 0, dheel }); let t = 0; while (Math.abs(f.heading) < 2 * Math.PI && t < 20) { fly(f, { x: 0, s: 1 }, 1 / 120); t += 1 / 120; } return t; };
+  const free = turnTime(false), dheel = turnTime(true);
+  console.log(`a full turn: ${free.toFixed(1)}s let go, ${dheel.toFixed(1)}s on dheel`);
+  assert.ok(free > 1.4 && free < 2.3 && dheel < 4);
+}
+// A kite is never stuck: low over the roofs it climbs back by itself in a few seconds, and a pull to the side takes it well across the sky.
+for (const wind of [0.6, 1]) {
+  const make = (more: object) => Object.assign(aloft(addFlyer(createWorld(TERRACES[0], 1), 'me', { name: 'Me', kiteId: 'gulab', manjhaId: 'saada' })), { az: 0, el: 0.7, len: 45, heading: 0 }, more);
+  const low = make({ el: 0.25 }), side = make({ heading: Math.PI / 2 }); let t = 0;
+  while (low.el < 0.5 && t < 30) { fly(low, { x: 0, s: wind }, 1 / 60); t += 1 / 60; }
+  for (let i = 0; i < 120; i++) { applyTo(side, { ...still(), pull: true }); fly(side, { x: 0, s: wind }, 1 / 60); }
+  assert.ok(t < 9, `up again after ${t.toFixed(1)}s in wind ${wind}`); assert.ok(side.az > 0.4, `two seconds of pulling: ${side.az.toFixed(2)} round`);
+}
+// Crooked kites: never the first one, about a third of the later ones, always round to their own side, and still possible to steer.
+{
+  const w = createWorld(TERRACES[0], 5), f = addFlyer(w, 'me', { name: 'Me', kiteId: 'gulab', manjhaId: 'saada' }); let bent = 0;
+  assert.equal(f.quirk, 0, 'the first kite is a good one');
+  for (let i = 0; i < 300; i++) { f.lost = 1; f.down = 0.01; step(w, 1 / 30); if (f.quirk) { bent++; assert.ok(Math.abs(f.quirk) >= 0.4 && Math.abs(f.quirk) <= 1); } }
+  assert.ok(bent > 70 && bent < 135, `${bent} of 300 are crooked`);
+  for (const quirk of [-1, 1]) {
+    const g = Object.assign(aloft(f), { quirk, heading: -quirk * 0.6, len: 60, el: 0.7, down: 0, turn: 0, sinceTug: 9 });
+    for (let i = 0; i < 60; i++) fly(g, { x: 0, s: 1 }, 1 / 60); assert.equal(Math.sign(g.turn), quirk, 'it goes round to its own side');
+    g.heading = 0; g.turn = 0; for (let i = 0; i < 60; i++) { applyTo(g, { ...still(), pull: true }); fly(g, { x: 0, s: 1 }, 1 / 60); }
+    assert.ok(g.heading * quirk > 0.2 && g.heading * quirk < 0.9, `a pull holds it, more or less (${g.heading.toFixed(2)})`);
+  }
+}
+// The kinna breaks only under long hard pulling, and a rest saves it.
+{
+  const w = createWorld(TERRACES[0], 5), f = aloft(addFlyer(w, 'me', { name: 'Me', kiteId: 'gulab', manjhaId: 'saada' }));
+  const pull = (every: number, seconds: number) => { let t = 0; for (; t < seconds && f.strain < 1; t += 1 / 60) { applyTo(f, { ...still(), pull: !every, tugs: every && Math.round(t * 60) % every === 0 ? 1 : 0 }); fly(f, { x: 0, s: 1.2 }, 1 / 60); f.len = 70; } return t; };
+  pull(0, 30); assert.equal(f.strain, 0, 'a steady pull never breaks it');
+  const lasts = pull(7, 30); assert.ok(lasts > 4 && lasts < 15, `wild tugging breaks it after ${lasts.toFixed(1)}s`);
+  f.strain = 0.8; for (let i = 0; i < 60 * 6; i++) { applyTo(f, { ...still(), dheel: true }); fly(f, { x: 0, s: 1.2 }, 1 / 60); } assert.equal(f.strain, 0, 'dheel gives it a rest');
+  drainEvents(w); Object.assign(f, { strain: 0.9999, tension: 1.3, power: 1.5, vel: 20 }); step(w, 1 / 60); const e = drainEvents(w);
+  assert.ok(f.down > 0 && f.lost === 1 && w.loose.length === 1 && e.length === 1 && e[0].type === 'snap', 'then the kite is gone, free for anybody to catch');
+}
+// A good kite sometimes goes crooked in the air: seldom, never when fresh, sooner after fights. Down on the roof it is repaired.
+{
+  const flown = (fights: number) => { let bent = 0; for (let seed = 1; seed <= 200; seed++) { const w = createWorld(TERRACES[0], seed), f = addFlyer(w, 'me', { name: 'Me', kiteId: 'gulab', manjhaId: 'saada' }); f.age = fights * 25; for (let t = 0; t < 120; t += 1 / 10) { step(w, 1 / 10); if (t + fights * 25 < 40) assert.equal(f.quirk, 0, 'a fresh kite flies true'); } if (f.quirk) bent++; } return bent / 200; };
+  const calm = flown(0), fought = flown(3); assert.ok(calm > 0.05 && calm < 0.3 && fought > calm && fought < 0.6, `crooked after two minutes: ${calm}, and with three cuts ${fought}`);
+  console.log(`goes crooked within 2 min: ${Math.round(calm * 100)}% of flights, ${Math.round(fought * 100)}% after three cuts`);
+  const w = createWorld(TERRACES[0], 5), f = aloft(addFlyer(w, 'me', { name: 'Me', kiteId: 'gulab', manjhaId: 'saada' })), ask = () => applyTo(f, { ...still(), land: true });
+  ask(); assert.equal(f.rise, 0, 'a good kite stays up');
+  f.quirk = 0.8; f.contact = true; ask(); assert.equal(f.rise, 0, 'nobody lands out of a pench'); f.contact = false; f.len = 120; ask();
+  let t = 0; for (; f.rise < 0 && t < 20; t += 1 / 60) { applyTo(f, { ...still(), tugs: 1 }); step(w, 1 / 60); }
+  assert.ok(t > 3 && t < 8 && !f.quirk && f.rise > 0 && f.lost === 0, `repaired in ${t.toFixed(1)}s, no kite lost`);
+  for (t = 0; f.rise && t < 10; t += 1 / 60) step(w, 1 / 60); assert.ok(!f.rise && f.len > 40, 'and up again');
+}
 console.log('sim: all checks passed');
