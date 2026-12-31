@@ -1,14 +1,18 @@
 'use client';
+import dynamic from 'next/dynamic';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { KITES, MANJHAS, PATTERNS, STICKERS, TERRACES, cleanText, cleanDesign, kiteById, manjhaById, type Design, type Pattern } from '@/game/data';
+import { KITES, MANJHAS, artOf, PATTERNS, STICKERS, TERRACES, cleanText, cleanDesign, kiteById, manjhaById, type Design, type Pattern } from '@/game/data';
 import { translator, type Key } from '@/game/i18n';
 import { designOf, levelsOf, loadSave, storeSave, type Save } from '@/game/save';
 import { paintKite } from '@/game/textures';
-import { artOf } from '@/game/kites';
 import { fromServer, wallet, type Wallet } from '@/game/wallet';
 import { initAudio, setLevels, setTheme } from '@/game/audio';
 import { fullOnPhone, toggleFull, useBars } from './screen';
-import Game, { type Result } from './Game';
+import type { Result } from './Game';
+
+// The 3D game is large, and the menu does not need it: it is fetched once a player heads for a terrace.
+const loadGame = () => import('./Game');
+const Game = dynamic(() => loadGame().catch((e) => { location.reload(); throw e; }), { ssr: false, loading: () => <div className="game"><div className="curtain" /></div> });
 
 export type Mode =
   | { kind: 'online'; terrace: number }
@@ -60,6 +64,8 @@ export default function App() {
     void fetch('/api/online').then((r) => (r.ok ? r.json() : null)).then((c) => { if (!gone) setCrowd(c); }).catch(() => {}); // only a hint; the server decides at the door
     return () => { gone = true; };
   }, [screen, playing]);
+
+  useEffect(() => { if (screen !== 'home') loadGame().catch(() => {}); }, [screen]);
 
   const start = (m: Mode) => {
     runId.current = undefined;

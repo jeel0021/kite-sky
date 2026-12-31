@@ -1,12 +1,8 @@
 // Paper kites: thin tissue that glows when the sun is behind it, bends on its bamboo, flutters, and tears when hurt.
 import * as THREE from 'three';
-import { KITES, kiteById, type Design } from './data';
+import { artOf, kiteById, type Design } from './data';
 import { paintKite } from './textures';
 import { loadTexture, NOISE } from './env/materials';
-
-const plain = (d: Design) => !d.photo && !d.text && !d.sticker;
-/** The photographed kite that goes with an unchanged design, if there is one. */
-export const artOf = (d: Design) => (plain(d) ? KITES.find((k) => k.design.a === d.a && k.design.b === d.b && k.design.pattern === d.pattern)?.id : undefined);
 
 const vertex = `
 uniform float time, bend, power; varying vec2 u; varying vec3 n, w; varying float dist;

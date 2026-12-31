@@ -83,3 +83,7 @@ export const cleanDesign = (x: unknown, fallback: Design): Design => {
     ...(v.sticker && STICKERS.includes(v.sticker) ? { sticker: v.sticker } : {}),
   };
 };
+
+const plain = (d: Design) => !d.photo && !d.text && !d.sticker;
+/** The photographed kite that goes with an unchanged design, if there is one. */
+export const artOf = (d: Design) => (plain(d) ? KITES.find((k) => k.design.a === d.a && k.design.b === d.b && k.design.pattern === d.pattern)?.id : undefined);

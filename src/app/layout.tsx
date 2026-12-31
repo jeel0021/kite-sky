@@ -3,9 +3,10 @@ import { Geist, Mukta, Rozha_One } from 'next/font/google';
 import { ABOUT, NAME, SITE, TITLE } from './site';
 import './globals.css';
 
-const body = Mukta({ weight: ['400', '500', '600'], subsets: ['latin', 'devanagari'], variable: '--body', display: 'swap' });
+// Only what the first screen shows is fetched ahead. Hindi letters come when a page has them.
+const body = Mukta({ weight: ['400', '500', '600'], variable: '--body', display: 'swap', preload: false });
 const ui = Geist({ subsets: ['latin'], variable: '--ui', display: 'swap' });
-const title = Rozha_One({ weight: '400', subsets: ['latin', 'devanagari'], variable: '--title', display: 'swap' });
+const title = Rozha_One({ weight: '400', subsets: ['latin'], variable: '--title', display: 'swap' });
 
 export const metadata: Metadata = {
   metadataBase: new URL(SITE), applicationName: NAME, title: { default: TITLE, template: `%s | ${NAME}` }, description: ABOUT, category: 'games', manifest: '/manifest.json',
@@ -14,7 +15,7 @@ export const metadata: Metadata = {
   robots: { index: true, follow: true, googleBot: { index: true, follow: true, 'max-image-preview': 'large', 'max-snippet': -1, 'max-video-preview': -1 } },
   verification: { google: process.env.GOOGLE_SITE_VERIFICATION, other: process.env.BING_SITE_VERIFICATION ? { 'msvalidate.01': process.env.BING_SITE_VERIFICATION } : undefined },
 };
-export const viewport: Viewport = { width: 'device-width', initialScale: 1, maximumScale: 1, viewportFit: 'cover', themeColor: '#09090b' };
+export const viewport: Viewport = { width: 'device-width', initialScale: 1, viewportFit: 'cover', themeColor: '#09090b' };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return <html lang="en" className={`${ui.variable} ${body.variable} ${title.variable}`}><body>{children}</body></html>;
