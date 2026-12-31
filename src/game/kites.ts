@@ -1,8 +1,8 @@
-// Paper kites: thin tissue that glows when the sun is behind it, bends on its bamboo, flutters, and tears when hurt.
+// Paper kites: thin tissue that glows when the sun is behind it, bends on its bamboo, and flutters.
 import * as THREE from 'three';
 import { artOf, kiteById, type Design } from './data';
 import { paintKite } from './textures';
-import { loadTexture, NOISE } from './env/materials';
+import { loadTexture } from './env/materials';
 
 const vertex = `
 uniform float time, bend, power; varying vec2 u; varying vec3 n, w; varying float dist;
@@ -20,15 +20,9 @@ void main(){
   gl_Position = projectionMatrix * mv;
 }`;
 const fragment = `
-uniform sampler2D map, paper; uniform vec3 sun, sunDir, sky, haze; uniform float fog, damage, seed, glow; varying vec2 u; varying vec3 n, w; varying float dist;
-${NOISE}
+uniform sampler2D map, paper; uniform vec3 sun, sunDir, sky, haze; uniform float fog, glow; varying vec2 u; varying vec3 n, w; varying float dist;
 void main(){
   vec4 t = texture2D(map, u); if (t.a < 0.5) discard;
-  if (damage > 0.02) { // rips start at the rim and run inwards
-    float rim = 1.0 - (abs(u.x - 0.5) + abs(u.y - 0.5)) * 2.0;
-    float rip = noise2(u * 9.0 + seed) * 0.7 + noise2(u * 26.0 + seed) * 0.3;
-    if (rip < damage * 0.62 && rim < damage * 0.75) discard;
-  }
   vec3 view = normalize(cameraPosition - w), no = normalize(n); if (dot(no, view) < 0.0) no = -no;
   float front = max(dot(no, sunDir), 0.0), through = max(dot(-no, sunDir), 0.0);
   float behind = pow(max(dot(-view, sunDir), 0.0), 5.0);
@@ -91,10 +85,10 @@ export class KiteFactory {
     for (const [k, t] of this.textures) { if (this.textures.size <= 14) break; if (t.users <= 0) { t.map.dispose(); this.textures.delete(k); } }
   }
 
-  mesh(design: Design, kiteId: string | null, seed = 0) {
+  mesh(design: Design, kiteId: string | null) {
     const material = new THREE.ShaderMaterial({
       vertexShader: vertex, fragmentShader: fragment, side: THREE.DoubleSide,
-      uniforms: { ...this.shared, map: { value: this.blank }, damage: { value: 0 }, bend: { value: 1 }, power: { value: 0 }, seed: { value: seed } },
+      uniforms: { ...this.shared, map: { value: this.blank }, bend: { value: 1 }, power: { value: 0 } },
     });
     const face = new THREE.Mesh(this.geometry, material);
     const key = this.texture(design, (t) => { material.uniforms.map.value = t; });

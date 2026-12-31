@@ -279,4 +279,27 @@ for (const wind of [0.6, 1]) {
   for (let i = 0; i < 120; i++) { applyTo(side, { ...still(), pull: true }); fly(side, { x: 0, s: wind }, 1 / 60); }
   assert.ok(t < 9, `up again after ${t.toFixed(1)}s in wind ${wind}`); assert.ok(side.az > 0.4, `two seconds of pulling: ${side.az.toFixed(2)} round`);
 }
+// Crooked kites: never the first one, about a third of the later ones, always round to their own side, and still possible to steer.
+{
+  const w = createWorld(TERRACES[0], 5), f = addFlyer(w, 'me', { name: 'Me', kiteId: 'gulab', manjhaId: 'saada' }); let bent = 0;
+  assert.equal(f.quirk, 0, 'the first kite is a good one');
+  for (let i = 0; i < 300; i++) { f.lost = 1; f.down = 0.01; step(w, 1 / 30); if (f.quirk) { bent++; assert.ok(Math.abs(f.quirk) >= 0.4 && Math.abs(f.quirk) <= 1); } }
+  assert.ok(bent > 70 && bent < 135, `${bent} of 300 are crooked`);
+  for (const quirk of [-1, 1]) {
+    const g = Object.assign(aloft(f), { quirk, heading: -quirk * 0.6, len: 60, el: 0.7, down: 0, turn: 0, sinceTug: 9 });
+    for (let i = 0; i < 60; i++) fly(g, { x: 0, s: 1 }, 1 / 60); assert.equal(Math.sign(g.turn), quirk, 'it goes round to its own side');
+    g.heading = 0; g.turn = 0; for (let i = 0; i < 60; i++) { applyTo(g, { ...still(), pull: true }); fly(g, { x: 0, s: 1 }, 1 / 60); }
+    assert.ok(g.heading * quirk > 0.2 && g.heading * quirk < 0.9, `a pull holds it, more or less (${g.heading.toFixed(2)})`);
+  }
+}
+// The kinna breaks only under long hard pulling, and a rest saves it.
+{
+  const w = createWorld(TERRACES[0], 5), f = aloft(addFlyer(w, 'me', { name: 'Me', kiteId: 'gulab', manjhaId: 'saada' }));
+  const pull = (every: number, seconds: number) => { let t = 0; for (; t < seconds && f.strain < 1; t += 1 / 60) { applyTo(f, { ...still(), pull: !every, tugs: every && Math.round(t * 60) % every === 0 ? 1 : 0 }); fly(f, { x: 0, s: 1.2 }, 1 / 60); f.len = 70; } return t; };
+  pull(0, 30); assert.equal(f.strain, 0, 'a steady pull never breaks it');
+  const lasts = pull(7, 30); assert.ok(lasts > 4 && lasts < 15, `wild tugging breaks it after ${lasts.toFixed(1)}s`);
+  f.strain = 0.8; for (let i = 0; i < 60 * 6; i++) { applyTo(f, { ...still(), dheel: true }); fly(f, { x: 0, s: 1.2 }, 1 / 60); } assert.equal(f.strain, 0, 'dheel gives it a rest');
+  drainEvents(w); Object.assign(f, { strain: 0.9999, tension: 1.3, power: 1.5, vel: 20 }); step(w, 1 / 60); const e = drainEvents(w);
+  assert.ok(f.down > 0 && f.lost === 1 && w.loose.length === 1 && e.length === 1 && e[0].type === 'snap', 'then the kite is gone, free for anybody to catch');
+}
 console.log('sim: all checks passed');

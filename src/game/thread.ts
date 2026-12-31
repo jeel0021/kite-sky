@@ -18,7 +18,7 @@ void main(){
   gl_Position = p;
 }`;
 const fragment = `
-uniform vec3 color, sun, haze; uniform float opacity, time, glint, fog; uniform vec2 under; varying float side, along, px, dist;
+uniform vec3 color, sun, haze; uniform float opacity, time, glint, fog, worn; uniform vec2 under; varying float side, along, px, dist;
 float h(float n){ return fract(sin(n * 91.345) * 47453.21); }
 void main(){
   float edge = smoothstep(1.0, 1.0 - 1.6 / (px + 1.0), abs(side));
@@ -27,6 +27,9 @@ void main(){
   float spark = step(0.97, h(floor(along * 60.0) + floor(time * 5.0) * 0.37));
   spark *= 1.0 - smoothstep(0.2, 0.6, fwidth(along) * 60.0); // glass grains smaller than a dot would only flicker
   c += sun * spark * glint * 0.3;
+  // A worn line has lost its dye and glass in places: pale, thin fibres. Too far off to see them one by one, all of it looks paler.
+  float bare = smoothstep(1.0 - worn, 1.25 - worn, h(floor(along * 90.0) + 3.0)), near = 1.0 - smoothstep(0.2, 0.7, fwidth(along) * 90.0), pale = mix(worn * 0.4, bare * 0.7, near);
+  c = mix(c, vec3(0.93, 0.89, 0.82), pale); edge *= 1.0 - 0.4 * pale;
   float f = 1.0 - exp(-fog * fog * dist * dist);
   // Where another line lies on top of this one, it throws a small shadow on it: that tells the eye which is above.
   c *= 1.0 - under.y * 0.7 * (1.0 - smoothstep(1.5, 6.0, abs(along - under.x) / max(fwidth(along), 1e-5)));
@@ -50,7 +53,7 @@ export class Thread extends THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMateria
       uniforms: {
         res: { value: Thread.res }, time: Thread.time, sun: Thread.sun, haze: Thread.haze, fog: Thread.fog,
         color: { value: new THREE.Color(look.color) }, world: { value: look.world ?? 0.012 }, minPx: { value: look.minPx ?? 1 }, maxPx: { value: look.maxPx ?? 9 },
-        opacity: { value: look.opacity ?? 1 }, glint: { value: look.glint ?? 0.5 }, lift: { value: look.lift ?? 0.45 }, /** where another line lies over this one, in metres along it, and how firmly */ under: { value: new THREE.Vector2(0, 0) },
+        opacity: { value: look.opacity ?? 1 }, glint: { value: look.glint ?? 0.5 }, lift: { value: look.lift ?? 0.45 }, /** 0..1 */ worn: { value: 0 }, /** where another line lies over this one, in metres along it, and how firmly */ under: { value: new THREE.Vector2(0, 0) },
       },
     }));
     this.frustumCulled = false;

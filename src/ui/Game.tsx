@@ -27,6 +27,7 @@ export default function Game({ mode, t, onFinish, onExit, onAgain, onAlone, onNe
   const kick = useRef<() => void>(() => {});
   const [hud, setHud] = useState<Hud>({ top: [], dots: [], people: [], status: 'connecting', left: CHALLENGE_TIME, ready: false, wind: { x: 0, s: 1 } });
   const [toast, setToast] = useState<{ text: string; big: boolean; rare?: boolean; rank?: number; id: number } | null>(null);
+  const [gain, setGain] = useState(0); // when we last caught a kite
   const [said, setSaid] = useState<{ text: string; id: number } | null>(null); // what a neighbour just shouted
   const [board, setBoard] = useState(false), [resting, setResting] = useState(false);
   const taunt = useRef<(n: number) => void>(() => {});
@@ -134,6 +135,12 @@ export default function Game({ mode, t, onFinish, onExit, onAgain, onAlone, onNe
           setToast({ id: now, big: false, rank: e.rank, text: '' }); if (cue) setSaid({ id: now, text: cue.caption }); else play.cheer();
           continue;
         }
+        if (e.type === 'snap') {
+          const ours = e.victim === session.id;
+          if (ours) { streak = 0; freed = -1; worst = 100; play.cut(); play.sad(); feel([120, 60, 120]); scene.shock(); }
+          setToast({ id: now, big: ours, text: ours ? t('kinnaBroke') : t('kinnaOther', { a: v.flyers.find((f) => f.id === e.victim)?.name ?? e.victimName }) });
+          continue;
+        }
         const mine = e.by === session.id;
         if (e.type === 'cut') {
           const lost = e.victim === session.id;
@@ -149,7 +156,7 @@ export default function Game({ mode, t, onFinish, onExit, onAgain, onAlone, onNe
         } else {
           const robbed = !mine && (e.cutter === session.id || e.owner === session.id), cue = mine ? say('loot') : robbed ? say('stolen') : null;
           setToast({ id: now, big: false, rare: cue?.rare, text: cue?.caption ?? (mine ? t('looted') : t('loot', { a: e.byName })) });
-          if (mine) { if (!cue) play.loot(); feel([30, 30, 60]); }
+          if (mine) { if (!cue) play.loot(); feel([30, 30, 60]); if (mode.kind !== 'free' && !school) setGain(now); }
           if (school && mine && step === 4) next();
         }
       }
@@ -283,9 +290,10 @@ export default function Game({ mode, t, onFinish, onExit, onAgain, onAlone, onNe
   });
   const kitesLeft = Math.max(0, LIVES + (me?.loots ?? 0) - (me?.lost ?? 0));
   const foe = hud.foe, pench = !!me?.contact && !!foe;
-  const word: Key | '' = !pench ? '' : me.len < MIN_LEN + 2 && !me.dheel ? 'shortLine' : me.len > MAX_LEN - 3 && me.dheel ? 'lineOut' : me.slide < 2 ? 'penchStill' : me.health >= foe.health ? 'penchWin' : 'penchLose';
+  const frail = !!me && !me.down && me.strain > 0.45; // the kinna will not take much more
+  const word: Key | '' = !pench ? '' : frail ? 'kinnaWarn' : me.len < MIN_LEN + 2 && !me.dheel ? 'shortLine' : me.len > MAX_LEN - 3 && me.dheel ? 'lineOut' : me.slide < 2 ? 'penchStill' : me.health >= foe.health ? 'penchWin' : 'penchLose';
   const tip = result || pench || toast?.big ? '' : // the pench panel says what to do, and the sky stays clear for the crossing
-    school && lesson < LESSONS.length ? t(LESSONS[lesson]) : me?.contact ? '' : me?.risk ? t('behind') : me?.rise ? t('takeoff') : me && !me.down && me.len < MIN_LEN + 3 ? t('shortLine') : !me || me.down || me.el > 0.62 ? '' : hud.wind.s < 0.5 ? t('calmWind') : hud.wind.s > 1.35 ? t('wildWind') : '';
+    school && lesson < LESSONS.length ? t(LESSONS[lesson]) : me?.contact ? '' : me?.risk ? t('behind') : frail ? t('kinnaWarn') : me?.rise ? (me.quirk ? t(me.quirk < 0 ? 'crookedLeft' : 'crookedRight') : t('takeoff')) : me && !me.down && me.len < MIN_LEN + 3 ? t('shortLine') : !me || me.down || me.el > 0.62 ? '' : hud.wind.s < 0.5 ? t('calmWind') : hud.wind.s > 1.35 ? t('wildWind') : '';
 
   return (
     <div className="game">
@@ -334,7 +342,7 @@ export default function Game({ mode, t, onFinish, onExit, onAgain, onAlone, onNe
       </div>
 
       {me && !result && (
-        <div className={`hud gauges ${save.swap ? 'swap' : ''}`}>
+        <div className={`hud gauges ${save.swap ? 'swap' : ''} ${frail ? 'frail' : ''}`}>
           <label>{t('line')}<b>{Math.round(me.len)} m</b><i><em style={{ width: `${(Math.max(0, me.len - MIN_LEN) / (MAX_LEN - MIN_LEN)) * 100}%`, background: manjhaById(me.manjhaId).color }} /></i></label>
           <label>{t('tension')}<b>{Math.min(100, Math.round(me.tension * 85))}%</b><i><em style={{ width: `${Math.min(100, me.tension * 85)}%`, background: me.tension > 0.85 ? '#ff5a4f' : '#f3b63f' }} /></i></label>
         </div>
@@ -346,6 +354,7 @@ export default function Game({ mode, t, onFinish, onExit, onAgain, onAlone, onNe
           {word && <p>{t(word)}</p>}
         </div>
       )}
+      {gain > 0 && !result && <div key={gain} className="hud gain" aria-hidden>+40</div>}
       {tip && <div key={tip} className={`hud tip ${school ? 'lesson' : ''}`}>{tip}{school && <span>{LESSONS.map((l, i) => <i key={l} className={i <= lesson ? 'on' : ''} />)}</span>}</div>}
       {toast?.big && !result && !pench && <div key={toast.id} className={`hud moment ${toast.rare ? 'rare' : ''}`}>{toast.text}</div>}
 

@@ -78,7 +78,7 @@ class Prediction {
     fly(f, wind, dt);
     const last = this.past.at(-1);
     if (last) last.dt += dt;
-    return { ...k, ...kitePos(f), heading: f.heading, len: f.len, power: f.power, tension: f.tension, slide: f.slide, slack: f.slack, dheel: f.dheel, pull: f.pull, vel: f.vel, el: f.el, az: f.az };
+    return { ...k, ...kitePos(f), heading: f.heading, len: f.len, power: f.power, tension: f.tension, slide: f.slide, slack: f.slack, strain: f.strain, dheel: f.dheel, pull: f.pull, vel: f.vel, el: f.el, az: f.az };
   }
 }
 
