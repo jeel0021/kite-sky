@@ -21,3 +21,4 @@ The 3D models in `public/models/` are video-go components, exported and compress
 - `facade.webp`: sixteen original frontal facade photographs generated separately with OpenAI image generation and assembled into a four-by-four WebP atlas with sharp.
 - `birds.webp`: original four-pose black kite sheet generated with OpenAI image generation; split, alpha-cleaned and WebP encoded with sharp.
 - `/og.webp` (link preview): the menu picture with the game title, drawn in the browser.
+- `more/`: the store icons of our own other games (Khanak, Block Patch, Slipstream Rush), resized and WebP encoded with sharp.

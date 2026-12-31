@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The app opens the live game full screen. The site vouches for it in public/.well-known/assetlinks.json; without that a browser bar shows. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-feature android:glEsVersion="0x00030000" android:required="true" />
+
+    <application android:label="@string/name" android:icon="@mipmap/icon" android:theme="@style/Sky" android:appCategory="game" android:allowBackup="true">
+        <meta-data android:name="asset_statements" android:resource="@string/statements" />
+
+        <activity android:name="com.google.androidbrowserhelper.trusted.LauncherActivity" android:exported="true" android:screenOrientation="sensorLandscape">
+            <meta-data android:name="android.support.customtabs.trusted.DEFAULT_URL" android:value="@string/site" />
+            <meta-data android:name="android.support.customtabs.trusted.DISPLAY_MODE" android:value="immersive" />
+            <meta-data android:name="android.support.customtabs.trusted.SCREEN_ORIENTATION" android:value="landscape" />
+            <meta-data android:name="android.support.customtabs.trusted.STATUS_BAR_COLOR" android:resource="@color/night" />
+            <meta-data android:name="android.support.customtabs.trusted.NAVIGATION_BAR_COLOR" android:resource="@color/night" />
+            <!-- On a phone with no suitable browser the game runs inside the app itself. -->
+            <meta-data android:name="android.support.customtabs.trusted.FALLBACK_STRATEGY" android:value="webview" />
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <!-- A friend's challenge link opens in the app. -->
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" android:host="@string/host" android:path="/" />
+            </intent-filter>
+        </activity>
+        <activity android:name="com.google.androidbrowserhelper.trusted.WebViewFallbackActivity" android:exported="false" android:screenOrientation="sensorLandscape" android:configChanges="orientation|screenSize|keyboardHidden" />
+    </application>
+</manifest>

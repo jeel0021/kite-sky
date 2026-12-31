@@ -31,6 +31,19 @@ games against the computer run in the browser and have no limit.
 `npm run dev` uses `server.ts`. Vercel does not: it runs `src/app/api/ws/route.ts`. Plain `next dev`
 cannot upgrade WebSockets, so use `npm run dev`.
 
+## Android app
+
+`android/` is a small app that opens the live game full screen, so game changes reach players without a new APK. The solo modes also open without internet once a round has been played.
+
+```
+cd android && ANDROID_HOME=~/Library/Android/sdk ./gradlew assembleRelease bundleRelease
+```
+
+- The signing key is not in this repository. Its details are read from `~/Documents/kite-sky-release/signing.properties`, or from the file named in `KITE_SKY_SIGNING`.
+- `public/.well-known/assetlinks.json` lists the keys the site trusts. Google Play signs with its own key: add that key's SHA-256 there too, or a browser bar shows in the store version.
+- For every store update raise `versionCode` in `android/app/build.gradle`.
+- With a new domain, change it in `android/app/src/main/res/values/values.xml`.
+
 ## Play
 
 Your kite spins by itself. Tap **KHENCH** (Space, W, S or left click) when its nose points the way you

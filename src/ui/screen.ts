@@ -33,3 +33,14 @@ export function useBars() {
   }, []);
   return bars;
 }
+
+/** In the installed app, keep a copy of the game on the phone so that the solo modes open without internet. */
+export async function keepCopy(load: () => Promise<unknown>) {
+  if (!('serviceWorker' in navigator) || !(noBars() || document.referrer.startsWith('android-app://'))) return;
+  try {
+    await navigator.serviceWorker.register('/sw.js');
+    await load();
+    const { active } = await navigator.serviceWorker.ready;
+    active?.postMessage(performance.getEntriesByType('resource').map((r) => new URL(r.name)).filter((u) => u.origin === location.origin).map((u) => u.pathname));
+  } catch { /* the game still runs, only not without internet */ }
+}

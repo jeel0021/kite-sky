@@ -1,0 +1,38 @@
+plugins { id 'com.android.application' version '9.2.1' }
+
+// The signing key lives outside the project. Without it the build still works, but the result is unsigned.
+def keyFile = file(System.getenv('KITE_SKY_SIGNING') ?: "${System.getProperty('user.home')}/Documents/kite-sky-release/signing.properties")
+def keys = new Properties()
+if (keyFile.exists()) keyFile.withInputStream { keys.load(it) }
+
+android {
+    namespace = 'com.multicodegenius.kitesky'
+    compileSdk = 36
+    defaultConfig {
+        applicationId = 'com.multicodegenius.kitesky'
+        minSdk = 26
+        targetSdk = 36
+        versionCode = 1
+        versionName = '1.0'
+    }
+    signingConfigs {
+        release {
+            if (keyFile.exists()) {
+                storeFile = file(keys.storeFile)
+                storePassword = keys.storePassword
+                keyAlias = keys.keyAlias
+                keyPassword = keys.keyPassword
+            }
+        }
+    }
+    buildTypes {
+        release {
+            minifyEnabled = true
+            shrinkResources = true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt')
+            if (keyFile.exists()) signingConfig = signingConfigs.release
+        }
+    }
+}
+
+dependencies { implementation 'com.google.androidbrowserhelper:androidbrowserhelper:2.8.0' }

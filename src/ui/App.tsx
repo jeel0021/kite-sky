@@ -7,7 +7,7 @@ import { designOf, levelsOf, loadSave, storeSave, type Save } from '@/game/save'
 import { paintKite } from '@/game/textures';
 import { fromServer, wallet, type Wallet } from '@/game/wallet';
 import { initAudio, setLevels, setTheme } from '@/game/audio';
-import { fullOnPhone, toggleFull, useBars } from './screen';
+import { fullOnPhone, keepCopy, toggleFull, useBars } from './screen';
 import type { Result } from './Game';
 
 // The 3D game is large, and the menu does not need it: it is fetched once a player heads for a terrace.
@@ -36,7 +36,14 @@ function readChallenge(): Challenge | null {
   } catch { return null; }
 }
 
-type Screen = 'home' | 'online' | 'festival' | 'free' | 'shop' | 'design' | 'board' | 'settings';
+/** Our other games, on Google Play. */
+const MORE = [
+  { app: 'com.khanak.game', art: 'khanak', name: 'Khanak', about: 'moreKhanak' },
+  { app: 'com.multicodegenius.blockpatch', art: 'block-patch', name: 'Block Patch', about: 'moreBlock' },
+  { app: 'com.multicodegenius.shipstream', art: 'slipstream-rush', name: 'Slipstream Rush', about: 'moreSlip' },
+] as const;
+
+type Screen = 'home' | 'online' | 'festival' | 'free' | 'shop' | 'design' | 'board' | 'settings' | 'more';
 
 export default function App() {
   const [save, setSave] = useState<Save>(loadSave);
@@ -66,6 +73,17 @@ export default function App() {
   }, [screen, playing]);
 
   useEffect(() => { if (screen !== 'home') loadGame().catch(() => {}); }, [screen]);
+  useEffect(() => { void keepCopy(loadGame); }, []);
+
+  // The phone's Back button goes to the menu first, and only from there out of the game.
+  const away = !!mode || screen !== 'home';
+  useEffect(() => {
+    if (!away) { if (history.state?.away) history.back(); return; }
+    history.pushState({ away: true }, '');
+    const back = () => { setMode(null); setScreen('home'); };
+    addEventListener('popstate', back);
+    return () => removeEventListener('popstate', back);
+  }, [away]);
 
   const start = (m: Mode) => {
     runId.current = undefined;
@@ -143,6 +161,7 @@ export default function App() {
               <button onClick={() => setScreen('board')}>{t('board')}</button>
               <button onClick={() => setScreen('settings')}>{t('settings')}</button>
             </div>
+            <button onClick={() => setScreen('more')}>{t('more')}</button>
           </nav>
         </section>
       )}
@@ -198,6 +217,20 @@ export default function App() {
 
       {screen === 'design' && <section className="panel">{head('design')}<Designer save={save} update={update} t={t} /></section>}
       {screen === 'board' && <section className="panel">{head('board')}<Board t={t} secret={secret} /></section>}
+      {screen === 'more' && (
+        <section className="panel">
+          {head('more')}
+          <div className="grid">
+            {MORE.map((g) => (
+              <a key={g.app} className="card more" href={`https://play.google.com/store/apps/details?id=${g.app}`} target="_blank" rel="noopener">
+                <img src={`/art/more/${g.art}.webp`} alt="" width={64} height={64} />
+                <span><b>{g.name}</b><small>{t(g.about)}</small></span>
+                <span className="button">Google Play</span>
+              </a>
+            ))}
+          </div>
+        </section>
+      )}
       {screen === 'settings' && (
         <section className="panel narrow">
           {head('settings')}
