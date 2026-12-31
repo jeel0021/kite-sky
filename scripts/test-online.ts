@@ -6,7 +6,7 @@ import { createServer } from 'node:http';
 import { WebSocket, WebSocketServer } from 'ws';
 import { cleanText, KITES, TERRACES } from '../src/game/data';
 import { nameFor, nameKey } from '../src/server/names';
-import { climb, createHub, MAX_PLAYERS } from '../src/server/hub';
+import { climb, createHub, MAX_PLAYERS, neighbours as botsFor } from '../src/server/hub';
 import { packer, unpacker } from '../src/game/wire';
 import { addBot, addFlyer, createWorld, drainEvents, step, view } from '../src/game/sim';
 import { redisAddress, shared } from '../src/server/store';
@@ -79,7 +79,7 @@ const keepAlive = setInterval(() => sockets.forEach((s) => s.readyState === 1 &&
 
 const A = await instance('A'), B = await instance('B');
 const asha = await join(A.url, 'Asha');
-assert.equal(asha.view().flyers.filter((f: any) => f.bot).length, 5, 'one player gets 5 neighbours');
+assert.equal(asha.view().flyers.filter((f: any) => f.bot).length, 6, 'one player gets 6 neighbours');
 const neighbours = asha.view().flyers.filter((f: any) => f.bot).map((f: any) => `${f.name} ${f.hx} ${f.hz}`);
 
 const bharat = await join(B.url, 'Bharat');
@@ -89,7 +89,7 @@ for (const p of [asha, bharat]) {
   assert.ok(names.includes('Asha') && names.includes('Bharat'), 'both instances show one sky');
 }
 const stayed = asha.view().flyers.filter((f: any) => f.bot).map((f: any) => `${f.name} ${f.hx} ${f.hz}`);
-assert.equal(stayed.length, 4);
+assert.equal(stayed.length, 5);
 assert.ok(stayed.every((n: string) => neighbours.includes(n)), 'the neighbours stay, with their points, when somebody joins');
 
 // Bharat is on the follower instance: their input has to reach the leader.
@@ -161,8 +161,34 @@ const rest = [];
 for (let i = 0; i < MAX_PLAYERS - 1; i++) rest.push(await join(i % 2 ? A.url : B.url, `P${i}`));
 await wait(1500);
 assert.equal(asha.view().flyers.length, MAX_PLAYERS, 'a terrace holds 10');
+assert.ok(!asha.view().flyers.some((f: any) => f.bot), 'a full terrace has people only');
 const last = rest.at(-1)!;
 assert.ok(!asha.view().flyers.some((f: any) => f.id === last.id), 'player 11 gets a new terrace');
+
+// Fewer neighbours with every person, never more than fits.
+for (let n = 1; n <= MAX_PLAYERS; n++) assert.ok(botsFor(n) <= botsFor(n - 1) && n + botsFor(n) <= MAX_PLAYERS);
+
+// Everybody at once, on both instances: nobody waits in line, no terrace gets an eleventh, and whoever comes back finds their own sky.
+{
+  const t0 = Date.now(), at: Record<string, string> = {}, skies = [0, 1, 2].map((n) => `v3-9-${n}`);
+  const come = (url: string, name: string) => new Promise<WebSocket>((resolve) => {
+    const ws = new WebSocket(url); sockets.push(ws);
+    ws.on('open', () => ws.send(JSON.stringify({ type: 'join', terrace: 9, name: '', secret: name, tab: 't' })));
+    ws.on('message', (d) => { const m = JSON.parse(String(d)); if (m.type === 'welcome') at[name] = m.id; if (m.type === 'state') resolve(ws); });
+  });
+  const crowd = await Promise.all(Array.from({ length: 24 }, (_, i) => come(i % 2 ? A.url : B.url, `crowd${i}`)));
+  assert.ok(Date.now() - t0 < 4000, `24 people inside after ${Date.now() - t0} ms`);
+  const inside = await Promise.all(skies.map(async (k) => Object.keys(await store.members(k))));
+  assert.deepEqual(inside.map((x) => x.length), [10, 10, 4]);
+  const second = Object.keys(at).find((n) => inside[1].includes(at[n]))!, first = Object.keys(at).find((n) => inside[0].includes(at[n]))!;
+  const out = crowd[Number(first.slice(5))]; out.send('{"type":"bye"}'); out.close();
+  await wait(300);
+  await come(A.url, second);
+  assert.ok(Object.keys(await store.members(skies[1])).includes(at[second]) && !Object.keys(await store.members(skies[0])).includes(at[second]), 'a renewed connection stays in its sky, also when an earlier one has room');
+  crowd.forEach((ws) => { if (ws.readyState === 1) ws.send('{"type":"bye"}'); ws.close(); });
+  sockets.at(-1)!.close();
+  await wait(500);
+}
 
 // The leader instance goes away: the other one takes the room over from the checkpoint.
 {

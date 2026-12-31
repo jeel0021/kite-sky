@@ -14,6 +14,11 @@ export type Flyer = {
   /** whose line ours is hooked on, and for how long */
   foe: string; held: number;
   think: number; wait: number; target: string; budget: number; ack: number;
+  /** Computer neighbours have a character. `nerve` 0..1: careful or bold, and it moves with luck. `style` 0..1: likes to let line run, or to pull. */
+  nerve: number; style: number;
+  /** who cut us last */ grudge: string;
+  /** seconds until the next decision in a pench, and what the hands are doing: letting line run, pulling, or nothing for a moment */ beat: number; hands: 'dheel' | 'khench' | 'still';
+  /** where it idles, as steps away from home */ rx: number; ry: number;
 };
 export type Loose = { id: number; x: number; y: number; z: number; t: number; design: Design; owner: string; /** who cut it */ cutter: string; /** the way it drifts: on, away from the roof it was flown from */ out: number };
 export type Ev =
@@ -89,6 +94,7 @@ export function addFlyer(w: World, id: string, p: Profile, bot = false, skill = 
     kiteId: p.kiteId, manjhaId: p.manjhaId, design: p.design ?? kiteById(p.kiteId).design,
     az: 0, el: 0, len: 0, heading: 0, spin: 1, vel: 0, power: 0, sinceTug: 9, pull: false, dheel: false, tension: 0.3, slide: 0, health: 100, down: 0,
     score: 0, cuts: 0, loots: 0, lost: 0, contact: false, foe: '', held: 0, grace: 0, think: 0, wait: 0, target: '', budget: 3, ack: 0,
+    nerve: 0.5, style: 0.5, grudge: '', beat: 0, hands: 'still', rx: 0, ry: 0,
   };
   launch(w, f);
   w.flyers.set(id, f);
@@ -103,7 +109,10 @@ export function addBot(w: World, skill = w.terrace.skill): Flyer {
   const kite = rare(KITES.slice(0, Math.round(6 + skill * (KITES.length - 6))), 'kiteId'), manjha = rare(MANJHAS.slice(0, Math.min(MANJHAS.length, 3 + Math.floor(skill * 4))), 'manjhaId');
   let n = 1;
   while (w.flyers.has(`bot${n}`)) n++;
-  return addFlyer(w, `bot${n}`, { name: names[Math.floor(w.rand() * names.length)] ?? `Padosi ${n}`, kiteId: kite.id, manjhaId: manjha.id }, true, skill);
+  // No two neighbours are equally good; at skill 0 (the lesson) they all stay harmless.
+  const f = addFlyer(w, `bot${n}`, { name: names[Math.floor(w.rand() * names.length)] ?? `Padosi ${n}`, kiteId: kite.id, manjhaId: manjha.id }, true, skill && clamp(skill + (w.rand() - 0.45) * 0.24, 0.05, 1));
+  f.nerve = 0.25 + w.rand() * 0.6; f.style = w.rand();
+  return f;
 }
 
 export const handPos = (f: { x: number; y: number; z: number }): Vec => ({ x: f.x + HAND.x, y: f.y + HAND.y, z: f.z + HAND.z });
@@ -237,6 +246,9 @@ function meet(a: Flyer, b: Flyer): [number, number, number] | null {
 function cutDown(w: World, victim: Flyer, by: Flyer, at: Vec) {
   w.loose.push({ id: w.nextLoose++, ...kitePos(victim), t: 0, design: victim.design, owner: victim.id, cutter: by.id, out: victim.az });
   victim.down = DOWN_TIME; victim.lost++; victim.contact = false;
+  victim.grudge = by.id; victim.target = ''; victim.nerve = Math.max(0.15, victim.nerve - 0.12);
+  by.nerve = Math.min(1, by.nerve + 0.15); by.think = 1.2 + w.rand() * 1.6; // a moment to enjoy it
+  if (by.grudge === victim.id) by.grudge = '';
   by.cuts++; by.score += 100; by.health = Math.max(45, by.health); by.target = '';
   w.events.push({ type: 'cut', by: by.id, victim: victim.id, byName: by.name, victimName: victim.name, at });
 }
@@ -256,29 +268,42 @@ function think(w: World, f: Flyer, dt: number) {
   const home = round(f.az, homeOf(f)), pull = (rest: number) => { if (f.wait <= 0) { tug(f); f.wait = rest + w.rand() * 0.14; } };
   f.pull = false;
   if (f.contact) {
-    // In a pench: a long run of dheel, then a burst of khench, changing over before the line gets short or runs out.
-    const foe = w.flyers.get(f.foe), losing = !!foe && f.health < foe.health - 8, beat = Math.sin(f.held * (1.1 + f.skill) + f.x) > (losing ? -0.2 : 0.35);
-    const room = f.len < LONG - 8, line = f.len > MIN_LEN + 5;
-    f.dheel = f.skill > 0.25 && room && (!line || beat);
-    if (!f.dheel && w.rand() < 0.35 + f.skill) pull(0.5 - f.skill * 0.38);
+    // In a pench a person decides, sees what comes of it, and decides again. It takes them a moment to notice that lines have met.
+    const foe = w.flyers.get(f.foe), notice = 0.5 - f.skill * 0.3;
+    if (f.held < notice) f.beat = 0;
+    else if ((f.beat -= dt) <= 0) {
+      const losing = !!foe && f.health < foe.health - 8, short = f.len < MIN_LEN + 5, long = f.len > LONG - 8;
+      // Their pull is best met with running line, their still line with a pull; how surely that is seen depends on skill.
+      const read = !foe ? 0 : foe.slide < 2 ? 0.35 : foe.tension > 0.75 ? -0.35 : 0;
+      const khench = 0.32 + (f.style - 0.5) * 0.5 + read * f.skill + (f.hands === 'dheel' ? 0.22 : -0.12) + (losing ? 0.12 : 0);
+      f.hands = w.rand() < 0.2 * (1 - f.skill) ? 'still' : f.skill <= 0.25 || long || (!short && w.rand() < khench) ? 'khench' : 'dheel';
+      f.beat = (f.hands === 'still' ? 0.25 : f.hands === 'dheel' ? 1.1 : 0.7) * (0.6 + w.rand() * 0.9) * (losing ? 0.7 : 1); // hurried when it goes badly
+    }
+    f.dheel = f.hands === 'dheel' && f.held >= notice;
+    if (f.hands === 'khench' && f.held >= notice && w.rand() < 0.35 + f.skill) pull(0.46 - f.skill * 0.34);
     return;
   }
+  f.hands = 'still';
   const others = [...w.flyers.values()].filter((o) => o !== f && o.down <= 0 && o.grace <= 0);
   const weak = f.health < 40 + f.skill * 25; // a worn line is wound in and rested, not risked
   if (f.think <= 0) {
     f.think = 1.6 + w.rand() * 2.6;
     f.target = '';
-    if (!weak && w.t > 12 - f.skill * 7 && w.rand() < 0.3 + f.skill * 0.6) {
+    if (w.rand() < 0.6) { f.rx = (w.rand() - 0.5) * 1.1; f.ry = 0.56 + w.rand() * 0.34; } // somewhere else to idle
+    if (!weak && w.t > 12 - f.skill * 7 && w.rand() < 0.1 + f.skill * 0.5 + f.nerve * 0.4) {
       // The nearest kites in the sky are the likeliest, a person's a little more so; nobody is mobbed by the whole town.
       const crowd = (o: Flyer) => [...w.flyers.values()].filter((b) => b !== f && b.target === o.id).length;
-      const near = others.map((o) => ({ o, d: Math.hypot(aimAt(f, o)[0] - f.az, (o.el - f.el) * 0.5) - (o.bot ? 0 : 0.55) }))
+      const near = others.map((o) => ({ o, d: Math.hypot(aimAt(f, o)[0] - f.az, (o.el - f.el) * 0.5) - (o.bot ? 0 : 0.55) - (o.id === f.grudge ? 0.4 : 0) - (o.health < 60 ? f.skill * 0.3 : 0) }))
         .filter(({ o, d }) => d < 1.5 && crowd(o) < (o.bot || f.skill < 0.6 ? 1 : 2)).sort((a, b) => a.d - b.d);
       const pick = near[w.rand() < 0.7 ? 0 : Math.floor(w.rand() * near.length)];
       if (pick) { f.target = pick.o.id; f.think += 5; }
     }
   }
   const t = w.flyers.get(f.target), prize = w.loose.find((k) => k.owner !== f.id && k.t > 1.2 - f.skill * 0.5 && k.y > 4 && Math.abs(pointAt(f, k, eyeOf(f, f))[0] - f.az) < 0.35 + f.skill * 0.7);
-  let az = home + Math.sin(w.t * 0.23 + f.x) * 0.5, el = 0.7 + Math.sin(w.t * 0.31 + f.x * 2) * 0.2;
+  let az = home + f.rx + Math.sin(w.t * 0.23 + f.x) * 0.12, el = (f.ry || 0.7) + Math.sin(w.t * 0.31 + f.x * 2) * 0.06;
+  // A worn line keeps out of the way of whoever comes near.
+  const near = weak && f.skill > 0.3 ? others.find((o) => Math.abs(aimAt(f, o)[0] - f.az) < 0.35) : undefined;
+  if (near) az = f.az - (Math.sign(aimAt(f, near)[0] - f.az) || 1) * 0.4;
   if (prize && !weak) { // a falling kite belongs to whoever is quick: get above it and let the line come down across it
     [az, el] = pointAt(f, prize, eyeOf(f, f)); el += 0.1;
   } else if (t && t.down <= 0 && !weak) {

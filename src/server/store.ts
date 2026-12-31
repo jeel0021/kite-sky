@@ -11,20 +11,19 @@ export const FIRST_COINS = 50, FREE_ITEMS = ['gulab', 'gulabi'];
 export interface Store {
   shared: boolean;
   members(room: string): Promise<Record<string, string>>;
-  /** Write these members, and keep their seats in the game. */
-  setMembers(room: string, values: Record<string, string>): Promise<void>;
   /** Also gives up the seat. */
   dropMember(room: string, id: string): Promise<void>;
-  /** A seat in the whole game, over all terraces and instances. False when `max` are taken; whoever has one keeps it. */
-  seat(id: string, max: number): Promise<boolean>;
+  /** Take a seat in the game and a place in one of these rooms, as one step, so that two instances never give away the same place.
+   *  Somebody who is still in one of them stays there, and `before` is what was written about them. Null when all `max` seats are taken. */
+  enter(rooms: string[], id: string, member: string, cap: number, max: number): Promise<{ room: string; before?: string } | null>;
+  /** Everything a room needs once a second, in one trip: keep these members and their seats, take or renew the leader lock,
+   *  and save the leader's checkpoint. `saved` is the last checkpoint, for a leader who has none. A lock not renewed for three seconds is free. */
+  beat(room: string, owner: string, keep: Record<string, string>, checkpoint: string | null): Promise<{ lead: boolean; members: Record<string, string>; saved: string | null }>;
   /** Seats taken now. */
   seated(): Promise<number>;
-  /** Take or renew the room's leader lock. True when `owner` holds it. */
-  lead(room: string, owner: string): Promise<boolean>;
   release(room: string, owner: string): Promise<void>;
   publish(channel: string, message: string): Promise<void>;
   subscribe(channel: string, fn: (message: string) => void): Promise<() => void>;
-  getCheckpoint(room: string): Promise<string | null>;
   setCheckpoint(room: string, value: string): Promise<void>;
   addScore(pid: string, name: string, terrace: number, points: number): Promise<void>;
   top(range: Range, terrace: number | null): Promise<Score[]>;
@@ -67,7 +66,7 @@ const allBoards = (now = Date.now()) => [null, ...TERRACES.map((t) => t.id)].fla
 
 function memoryStore(): Store {
   const seats = new Map<string, number>(), count = () => { for (const [id, at] of seats) if (Date.now() - at >= STALE) seats.delete(id); return seats.size; };
-  const members = new Map<string, Record<string, string>>(), locks = new Map<string, string>();
+  const members = new Map<string, Record<string, string>>(), locks = new Map<string, { owner: string; at: number }>();
   const subs = new Map<string, Set<(m: string) => void>>(), checkpoints = new Map<string, { v: string; at: number }>();
   const wallets = new Map<string, Wallet>(), runs = new Map<string, string>();
   const open = (pid: string) => { let w = wallets.get(pid); if (!w) wallets.set(pid, (w = { coins: FIRST_COINS, items: [...FREE_ITEMS], unlocked: 0 })); return w; };
@@ -76,15 +75,29 @@ function memoryStore(): Store {
   return {
     shared: false,
     members: async (room) => ({ ...members.get(room) }),
-    setMembers: async (room, v) => { members.set(room, { ...members.get(room), ...v }); for (const id of Object.keys(v)) seats.set(id, Date.now()); },
     dropMember: async (room, id) => { delete members.get(room)?.[id]; seats.delete(id); },
-    seat: async (id, max) => { if (count() >= max && !seats.has(id)) return false; seats.set(id, Date.now()); return true; },
+    enter: async (rooms, id, member, cap, max) => {
+      if (count() >= max && !seats.has(id)) return null;
+      const live = (room: string) => Object.entries(members.get(room) ?? {}).filter(([, v]) => Date.now() - JSON.parse(v).seen < STALE).map(([k]) => k);
+      const room = rooms.find((x) => live(x).includes(id)) ?? rooms.find((x) => live(x).length < cap);
+      if (!room) return null;
+      const before = members.get(room)?.[id];
+      members.set(room, { ...members.get(room), [id]: member }); seats.set(id, Date.now());
+      return { room, before };
+    },
     seated: async () => count(),
-    lead: async (room, owner) => { if (!locks.has(room)) locks.set(room, owner); return locks.get(room) === owner; },
-    release: async (room, owner) => { if (locks.get(room) === owner) locks.delete(room); },
+    beat: async (room, owner, keep, checkpoint) => {
+      const all = members.get(room) ?? {};
+      members.set(room, all);
+      for (const [id, v] of Object.entries(keep)) if (!all[id] || JSON.parse(all[id]).since <= JSON.parse(v).since) { all[id] = v; seats.set(id, Date.now()); }
+      const lock = locks.get(room), lead = !lock || lock.owner === owner || Date.now() - lock.at > 3000;
+      if (lead) { locks.set(room, { owner, at: Date.now() }); if (checkpoint) checkpoints.set(room, { v: checkpoint, at: Date.now() }); }
+      const c = checkpoints.get(room);
+      return { lead, members: { ...all }, saved: lead && !checkpoint && c && Date.now() - c.at < 30_000 ? c.v : null };
+    },
+    release: async (room, owner) => { if (locks.get(room)?.owner === owner) locks.delete(room); },
     publish: async (ch, m) => { for (const fn of subs.get(ch) ?? []) fn(m); },
     subscribe: async (ch, fn) => { const s = subs.get(ch) ?? new Set(); subs.set(ch, s.add(fn)); return () => { s.delete(fn); }; },
-    getCheckpoint: async (room) => { const c = checkpoints.get(room); return c && Date.now() - c.at < 30_000 ? c.v : null; },
     setCheckpoint: async (room, v) => { checkpoints.set(room, { v, at: Date.now() }); },
     addScore: async (pid, name, terrace, points) => {
       names.set(pid, name);
@@ -123,14 +136,41 @@ function redisStore(url: string): Store {
   redis.on('error', (e) => console.error('redis', e.message));
   sub.on('error', (e) => console.error('redis sub', e.message));
   sub.on('message', (ch: string, m: string) => { for (const fn of subs.get(ch) ?? []) fn(m); });
-  const LEAD = `local v = redis.call('get', KEYS[1])
-    if not v or v == ARGV[1] then redis.call('set', KEYS[1], ARGV[1], 'PX', 3000) return 1 end return 0`;
-  const SEAT = `redis.call('zremrangebyscore', KEYS[1], 0, ARGV[2] - ARGV[4])
-    if redis.call('zcard', KEYS[1]) >= tonumber(ARGV[3]) and not redis.call('zscore', KEYS[1], ARGV[1]) then return 0 end
-    redis.call('zadd', KEYS[1], ARGV[2], ARGV[1]) return 1`;
+  // KEYS: seats, then the rooms. ARGV: now, stale, max, cap, id, member.
+  const ENTER = `local now, stale, id = tonumber(ARGV[1]), tonumber(ARGV[2]), ARGV[5]
+    redis.call('zremrangebyscore', KEYS[1], '-inf', now - stale)
+    if redis.call('zcard', KEYS[1]) >= tonumber(ARGV[3]) and not redis.call('zscore', KEYS[1], id) then return false end
+    local free, mine, before
+    for i = 2, #KEYS do
+      local all, n = redis.call('hgetall', KEYS[i]), 0
+      for j = 1, #all, 2 do
+        if now - cjson.decode(all[j + 1]).seen < stale then n = n + 1 if all[j] == id then mine = i before = all[j + 1] end end
+      end
+      if mine then break end
+      if not free and n < tonumber(ARGV[4]) then free = i end
+    end
+    local at = mine or free
+    if not at then return false end
+    redis.call('hset', KEYS[at], id, ARGV[6]) redis.call('expire', KEYS[at], 60) redis.call('zadd', KEYS[1], ARGV[1], id)
+    return {at - 2, before or ''}`;
+  // KEYS: members, lock, checkpoint, seats. ARGV: now, owner, checkpoint, then id, since and member of everybody to keep.
+  const BEAT = `for i = 4, #ARGV, 3 do
+      local had = redis.call('hget', KEYS[1], ARGV[i])
+      if not had or cjson.decode(had).since <= tonumber(ARGV[i + 1]) then
+        redis.call('hset', KEYS[1], ARGV[i], ARGV[i + 2]) redis.call('zadd', KEYS[4], ARGV[1], ARGV[i])
+      end
+    end
+    if #ARGV > 3 then redis.call('expire', KEYS[1], 60) end
+    local who, lead, saved = redis.call('get', KEYS[2]), 0, ''
+    if not who or who == ARGV[2] then
+      lead = 1 redis.call('set', KEYS[2], ARGV[2], 'PX', 3000)
+      if ARGV[3] ~= '' then redis.call('set', KEYS[3], ARGV[3], 'EX', 30) else saved = redis.call('get', KEYS[3]) or '' end
+    end
+    return {lead, saved, redis.call('hgetall', KEYS[1])}`;
   const CLAIM = `if redis.call('exists', KEYS[2]) == 1 then return 0 end local who = redis.call('get', KEYS[1])
     if who and who ~= ARGV[1] then return 0 end
-    redis.call('set', KEYS[1], ARGV[1], 'EX', ARGV[2]) return 1`;
+    redis.call('set', KEYS[1], ARGV[1], 'EX', ARGV[2])
+    local old = redis.call('get', KEYS[3]) redis.call('set', KEYS[3], ARGV[3], 'EX', ARGV[2]) return old or ''`;
   const RELEASE = `if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) end return 0`;
   const BUY = `if redis.call('sismember', KEYS[2], ARGV[1]) == 1 then return 1 end
     if tonumber(redis.call('hget', KEYS[1], 'coins') or '0') + ARGV[3] < tonumber(ARGV[2]) then return 0 end
@@ -139,11 +179,19 @@ function redisStore(url: string): Store {
   return {
     shared: true,
     members: (room) => redis.hgetall(`m:${room}`),
-    setMembers: async (room, v) => { await redis.pipeline().hset(`m:${room}`, v).expire(`m:${room}`, 60).zadd('seats', ...Object.keys(v).flatMap((id) => [Date.now(), id])).exec(); },
     dropMember: async (room, id) => { await redis.pipeline().hdel(`m:${room}`, id).zrem('seats', id).exec(); },
-    seat: async (id, max) => (await redis.eval(SEAT, 1, 'seats', id, Date.now(), max, STALE)) === 1,
+    enter: async (rooms, id, member, cap, max) => {
+      const got = (await redis.eval(ENTER, rooms.length + 1, 'seats', ...rooms.map((r) => `m:${r}`), Date.now(), STALE, max, cap, id, member)) as [number, string] | null;
+      return got && { room: rooms[got[0]], before: got[1] || undefined };
+    },
     seated: () => redis.zcount('seats', Date.now() - STALE, '+inf'),
-    lead: async (room, owner) => (await redis.eval(LEAD, 1, `lock:${room}`, owner)) === 1,
+    beat: async (room, owner, keep, checkpoint) => {
+      const people = Object.entries(keep).flatMap(([id, v]) => [id, JSON.parse(v).since as number, v]);
+      const [lead, saved, flat] = (await redis.eval(BEAT, 4, `m:${room}`, `lock:${room}`, `cp:${room}`, 'seats', Date.now(), owner, checkpoint ?? '', ...people)) as [number, string, string[]];
+      const members: Record<string, string> = {};
+      for (let i = 0; i < flat.length; i += 2) members[flat[i]] = flat[i + 1];
+      return { lead: lead === 1, members, saved: saved || null };
+    },
     release: async (room, owner) => { await redis.eval(RELEASE, 1, `lock:${room}`, owner); },
     publish: async (ch, m) => { await redis.publish(ch, m); },
     subscribe: async (ch, fn) => {
@@ -152,7 +200,6 @@ function redisStore(url: string): Store {
       s.add(fn);
       return () => { s.delete(fn); if (!s.size) { subs.delete(ch); void sub.unsubscribe(ch); } };
     },
-    getCheckpoint: (room) => redis.get(`cp:${room}`),
     setCheckpoint: async (room, v) => { await redis.set(`cp:${room}`, v, 'EX', 30); },
     addScore: async (pid, name, terrace, points) => {
       const tx = redis.multi().hset('board:names', pid, name);
@@ -171,9 +218,8 @@ function redisStore(url: string): Store {
     },
     place: async (pid, range, terrace) => { const key = boardKey(range, terrace), [rank, of] = await Promise.all([redis.zrevrank(key, pid), redis.zcard(key)]); return { rank: (rank ?? of) + 1, of }; },
     claim: async (pid, key) => {
-      if ((await redis.eval(CLAIM, 2, `name:${key}`, `ban:${key}`, pid, NAME_KEPT)) !== 1) return false;
-      const old = await redis.getset(`named:${pid}`, key);
-      await redis.expire(`named:${pid}`, NAME_KEPT);
+      const old = await redis.eval(CLAIM, 3, `name:${key}`, `ban:${key}`, `named:${pid}`, pid, NAME_KEPT, key);
+      if (old === 0) return false;
       if (old && old !== key) await redis.eval(RELEASE, 1, `name:${old}`, pid);
       return true;
     },

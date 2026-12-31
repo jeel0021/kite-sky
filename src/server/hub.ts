@@ -12,14 +12,19 @@ import { STALE, type Store } from './store';
 export const MAX_PLAYERS = 10;
 /** Everybody online together, over all terraces. The default suits the free plans of Vercel and Redis; see the README. */
 export const MAX_ONLINE = Number(process.env.MAX_ONLINE) || 50;
+/** Computer neighbours in a sky with this many people. */
+export const neighbours = (people: number) => Math.max(0, 7 - people);
 const TICK = 30;
+const POST = 1000 / 15;
 
 /** `since` tells an old socket from the one that replaced it, also when they are on different instances. */
 type Member = { profile: Profile; pid: string; inst: string; seen: number; since: number; /** last use of the soundboard */ said?: number };
 type Client = { id: string; member: Member; heard: number };
 type Room = {
   key: string; terrace: number; clients: Map<WebSocket, Client>; world?: World; remote: boolean;
-  timers: NodeJS.Timeout[]; off: (() => void)[]; closed: boolean; busy: boolean; frame: number; pass: number;
+  timers: NodeJS.Timeout[]; closed: boolean; busy: boolean; frame: number; pass: number; /** neighbours say nothing before this time */ hush: number;
+  /** each player's key on the boards */ pids: Map<string, string>;
+  /** what our players pressed since the last post, for a leader on another instance */ pressed: Map<string, Input>;
   /** remembers what everybody has been told */ pack: ReturnType<typeof packer>;
 };
 
@@ -32,10 +37,30 @@ export async function climb(store: Store, pid: string, name: string, terrace: nu
 }
 
 export function createHub(store: Store, instance: string, max = MAX_ONLINE) {
-  const rooms = new Map<string, Promise<Room>>();
+  const rooms = new Map<string, Promise<Room>>(), ready = new Map<string, Room>(), closing = new Map<string, Promise<void>>();
 
-  /** With a database, players can only fly what they have bought. */
-  const owned = async (pid: string, item: string) => (!store.shared || (await store.wallet(pid)).items.includes(item) ? item : '');
+  // Instances talk through one channel. Whatever an instance has to say, for all its rooms, goes out as one message at most 15 times
+  // a second: small databases allow about a hundred commands a second for everybody together.
+  let mail: string[] = [];
+  let bus: Promise<() => void> | undefined, post: NodeJS.Timeout | undefined;
+  const listen = () => (bus ??= store.subscribe('bus', (m) => {
+    const [from, ...lines] = m.split('\n');
+    if (from === instance) return;
+    for (const line of lines) {
+      const cut = line.indexOf('|'), room = ready.get(line.slice(1, cut)), text = line.slice(cut + 1);
+      if (!room) continue;
+      if (line[0] === '>') deliver(room, text);
+      else if (room.world) for (const [id, input] of JSON.parse(text) as [string, Input][]) applyInput(room.world, id, input);
+    }
+  }).then((off) => { post ??= setInterval(flush, POST); return off; }).catch((e) => { bus = undefined; throw e; }));
+  const tell = (room: Room, message: string) => { mail.push(`>${room.key}|${message}`); };
+  function flush() {
+    for (const room of ready.values()) if (room.pressed.size) { if (!room.world) mail.push(`<${room.key}|${JSON.stringify([...room.pressed])}`); room.pressed.clear(); }
+    if (!mail.length) return;
+    const all = [instance, ...mail].join('\n');
+    mail = [];
+    void store.publish('bus', all).catch(console.error);
+  }
 
   const deliver = (room: Room, message: string) => {
     for (const ws of room.clients.keys()) if (ws.readyState === 1 && ws.bufferedAmount < 256_000) ws.send(message);
@@ -45,7 +70,7 @@ export function createHub(store: Store, instance: string, max = MAX_ONLINE) {
   const announce = (room: Room, what: object) => {
     const message = JSON.stringify(what);
     deliver(room, message);
-    void store.publish(`out:${room.key}`, `${instance}|${message}`).catch(console.error);
+    tell(room, message);
   };
 
   async function reward(room: Room, id: string, pid: string, name: string, points: number) {
@@ -65,21 +90,24 @@ export function createHub(store: Store, instance: string, max = MAX_ONLINE) {
   }
 
   /** Make the world's flyers match the room's members, then top up with computer neighbours. */
-  async function sync(room: Room, members: Record<string, string>) {
+  function sync(room: Room, members: Record<string, string>) {
     const world = room.world;
     if (!world) return;
-    const live = new Map<string, Member>();
+    const live = new Map<string, Member>(), here = new Set([...room.clients.values()].map((c) => c.id));
     for (const [id, raw] of Object.entries(members)) {
       const m = JSON.parse(raw) as Member;
-      if (Date.now() - m.seen < STALE) live.set(id, m);
-      else await store.dropMember(room.key, id);
+      if (Date.now() - m.seen < STALE || here.has(id)) live.set(id, m); // a slow database must not throw out people who are talking to us
+      else void store.dropMember(room.key, id).catch(console.error);
     }
+    room.pids = new Map([...live].map(([id, m]) => [id, m.pid]));
     room.remote = [...live.values()].some((m) => m.inst !== instance);
     for (const f of [...world.flyers.values()]) if (!f.bot && !live.has(f.id)) world.flyers.delete(f.id);
     const newcomers = [...live].filter(([id]) => !world.flyers.has(id));
-    // Neighbours fill the sky up to six kites, so nobody waits alone. The others keep their kites and points when somebody joins.
-    const want = Math.max(0, 6 - live.size), bots = [...world.flyers.values()].filter((f) => f.bot).sort((a, b) => b.score - a.score);
-    for (const f of bots.splice(want)) world.flyers.delete(f.id);
+    // The more people, the fewer neighbours: six for somebody alone, one less for every person who comes, none from seven people on.
+    // They keep their kites and points when somebody joins, and one in the middle of a pench with a person stays until it is over.
+    const want = neighbours(live.size), all = [...world.flyers.values()].filter((f) => f.bot).sort((a, b) => b.score - a.score);
+    const busy = (f: (typeof all)[number]) => f.contact && !world.flyers.get(f.foe)?.bot, bots = all.slice(0, want);
+    for (const f of all.slice(want)) if (busy(f) && live.size + bots.length < MAX_PLAYERS) bots.push(f); else world.flyers.delete(f.id);
     for (const [id, m] of newcomers) addFlyer(world, id, m.profile);
     for (let i = bots.length; i < want; i++) addBot(world, Math.max(0.3, world.terrace.skill * 0.8));
   }
@@ -92,18 +120,23 @@ export function createHub(store: Store, instance: string, max = MAX_ONLINE) {
     for (const e of events) {
       const f = world.flyers.get(e.by);
       if (f && !f.bot) {
-        void store.members(room.key).then((all) => {
-          const raw = all[e.by];
-          const points = e.type === 'cut' ? 100 : 40;
-          if (raw) { const { pid } = JSON.parse(raw) as Member; return Promise.all([reward(room, e.by, pid, f.name, points), store.pay(pid, points / 5)]); }
-        }).catch(console.error);
+        const pid = room.pids.get(e.by), points = e.type === 'cut' ? 100 : 40;
+        if (pid) void Promise.all([reward(room, e.by, pid, f.name, points), store.pay(pid, points / 5)]).catch(console.error);
       }
+    }
+    for (const e of events) {
+      // Now and then a neighbour has something to say about it, a moment later, as people do.
+      const by = world.flyers.get(e.by), victim = e.type === 'cut' ? world.flyers.get(e.victim) : undefined;
+      if (!by || !victim || by.bot === victim.bot || Date.now() < room.hush || Math.random() > 0.3) continue;
+      const id = by.bot ? by.id : victim.id, n = by.bot ? [1, 4, 5][Math.floor(Math.random() * 3)] : 3; // a boast, or praise for a good cut
+      room.hush = Date.now() + 20_000;
+      setTimeout(() => { if (!room.closed && room.world?.flyers.has(id)) announce(room, { type: 'taunt', id, n }); }, 700 + Math.random() * 1100);
     }
     room.frame++;
     if (room.frame % 2 && !events.length) return; // 15 pictures a second, at once when something happens
     const message = JSON.stringify(room.pack(view(world), events, room.frame % (TICK * 2) < 2));
     deliver(room, message);
-    if (room.remote) void store.publish(`out:${room.key}`, `${instance}|${message}`).catch(console.error);
+    if (room.remote) tell(room, message);
   }
 
   /** Once a second: keep or take the leader lock, refresh members, save a checkpoint. */
@@ -111,22 +144,17 @@ export function createHub(store: Store, instance: string, max = MAX_ONLINE) {
     if (room.busy || room.closed) return;
     room.busy = true;
     try {
-      const all = await store.members(room.key), mine: Record<string, string> = {}, renew = room.pass++ % 3 === 0; // few commands: the database has a limit per second
+      const keep: Record<string, string> = {}, renew = room.pass++ % 3 === 0;
       for (const [ws, c] of room.clients) {
         if (Date.now() - c.heard > STALE) { ws.terminate(); continue; }
         c.member.seen = Date.now();
-        const kept = all[c.id];
-        if (!kept || (renew && (JSON.parse(kept) as Member).since <= c.member.since)) mine[c.id] = JSON.stringify(c.member);
+        if (renew) keep[c.id] = JSON.stringify(c.member);
       }
-      if (Object.keys(mine).length) await store.setMembers(room.key, mine);
+      const { lead, members, saved } = await store.beat(room.key, instance, keep, store.shared && room.world ? JSON.stringify(saveWorld(room.world)) : null);
       if (room.closed) return;
-      if (await store.lead(room.key, instance)) {
-        if (!room.world) {
-          const saved = await store.getCheckpoint(room.key);
-          room.world = saved ? loadWorld(TERRACES[room.terrace], JSON.parse(saved)) : createWorld(TERRACES[room.terrace], Math.floor(Math.random() * 1e9));
-        }
-        await sync(room, { ...all, ...mine });
-        if (store.shared && room.world) await store.setCheckpoint(room.key, JSON.stringify(saveWorld(room.world)));
+      if (lead) {
+        room.world ??= saved ? loadWorld(TERRACES[room.terrace], JSON.parse(saved)) : createWorld(TERRACES[room.terrace], Math.floor(Math.random() * 1e9));
+        sync(room, members);
       } else room.world = undefined;
     } catch (e) {
       console.error(e);
@@ -139,43 +167,35 @@ export function createHub(store: Store, instance: string, max = MAX_ONLINE) {
     let found = rooms.get(key);
     if (found) return found;
     found = (async () => {
-      const room: Room = { key, terrace, clients: new Map(), remote: false, timers: [], off: [], closed: false, busy: false, frame: 0, pass: 0, pack: packer() };
-      room.off.push(await store.subscribe(`out:${key}`, (m) => {
-        const cut = m.indexOf('|');
-        if (m.slice(0, cut) !== instance) deliver(room, m.slice(cut + 1));
-      }));
-      room.off.push(await store.subscribe(`in:${key}`, (m) => {
-        const { id, input } = JSON.parse(m) as { id: string; input: Input };
-        if (room.world) applyInput(room.world, id, input);
-      }));
+      await closing.get(key); // somebody just left it: its last checkpoint comes first
+      await listen();
+      const room: Room = { key, terrace, clients: new Map(), remote: false, timers: [], closed: false, busy: false, frame: 0, pass: 0, hush: 0, pack: packer(), pids: new Map(), pressed: new Map() };
+      ready.set(key, room);
       room.timers.push(setInterval(() => tick(room), 1000 / TICK), setInterval(() => void housekeeping(room), 1000));
       return room;
     })();
     rooms.set(key, found);
+    found.catch(() => rooms.delete(key));
     return found;
   }
 
   async function shut(room: Room) {
+    if (room.closed) return;
     room.closed = true;
     room.timers.forEach(clearInterval);
-    if (room.world) await store.setCheckpoint(room.key, JSON.stringify(saveWorld(room.world))).catch(console.error); // someone may be on their way back
-    room.off.forEach((f) => f());
-    rooms.delete(room.key);
-    room.world = undefined;
-    await store.release(room.key, instance);
+    rooms.delete(room.key); ready.delete(room.key);
+    const done = (async () => {
+      if (room.world) await store.setCheckpoint(room.key, JSON.stringify(saveWorld(room.world))).catch(console.error); // someone may be on their way back
+      room.world = undefined;
+      await store.release(room.key, instance).catch(console.error);
+    })();
+    closing.set(room.key, done);
+    await done;
+    if (closing.get(room.key) === done) closing.delete(room.key);
   }
 
-  async function pickRoom(terrace: number, id: string) {
-    for (let n = 0; ; n++) {
-      const key = `v2-${terrace}-${n}`; // the number goes up when server and browser learn a new way to talk
-      const live = Object.entries(await store.members(key)).filter(([, v]) => Date.now() - (JSON.parse(v) as Member).seen < STALE);
-      if (live.length < MAX_PLAYERS || live.some(([k]) => k === id)) return key;
-    }
-  }
-
-  // Joins run one at a time so two newcomers cannot both take the last place.
-  let queue: Promise<unknown> = Promise.resolve();
-  const inTurn = <T>(fn: () => Promise<T>) => { const p = queue.then(fn, fn); queue = p.catch(() => {}); return p; };
+  /** The number goes up when server and browser, or two servers, learn a new way to talk. */
+  const skies = (terrace: number) => Array.from({ length: Math.ceil(max / MAX_PLAYERS) + 1 }, (_, n) => `v3-${terrace}-${n}`);
 
   return {
     connect(ws: WebSocket) {
@@ -192,35 +212,43 @@ export function createHub(store: Store, instance: string, max = MAX_ONLINE) {
         if (m?.type === 'bye') left = true;
         if (m?.type === 'join' && !joining) {
           joining = true;
-          void inTurn(async () => {
+          void (async () => {
             const terrace = Number.isInteger(m.terrace) && TERRACES[m.terrace] ? (m.terrace as number) : 0;
             // The browser keeps a secret; only its hash is stored. The tab id lets a reconnect keep its kite.
             const hash = (s: string) => createHash('sha256').update(s).digest('hex');
             const pid = hash(String(m.secret)).slice(0, 16);
             const id = hash(`${m.secret}:${m.tab}`).slice(0, 8);
             if (gone) return;
-            if (!(await store.seat(id, max))) { ws.send('{"type":"full"}'); ws.close(1013); return; }
-            const kite = kiteById(await owned(pid, String(m.kiteId)));
-            const profile: Profile = { name: await nameFor(store, pid, m.name), kiteId: kite.id, manjhaId: manjhaById(await owned(pid, String(m.manjhaId))).id, design: cleanDesign(m.design, kite.design) };
-            if (profile.design?.text && (await store.quiet(pid))) profile.design.text = '';
-            const key = await pickRoom(terrace, id);
-            const r = await open(key, terrace);
-            if (gone) { if (!r.clients.size) await shut(r); return; }
+            // Few trips to the database, side by side: it may be far away, and many people come at once.
+            const [wallet, name, quiet] = await Promise.all([store.shared ? store.wallet(pid) : null, nameFor(store, pid, m.name), store.quiet(pid)]);
+            const owned = (item: string) => (!wallet || wallet.items.includes(item) ? item : ''); // with a database, players can only fly what they have bought
+            const kite = kiteById(owned(String(m.kiteId)));
+            const profile: Profile = { name, kiteId: kite.id, manjhaId: manjhaById(owned(String(m.manjhaId))).id, design: cleanDesign(m.design, kite.design) };
+            if (profile.design?.text && quiet) profile.design.text = '';
+            if (gone) return;
+            const member: Member = { profile, pid, inst: instance, seen: Date.now(), since: Date.now() };
+            const place = await store.enter(skies(terrace), id, JSON.stringify(member), MAX_PLAYERS, max);
+            if (!place) { ws.send('{"type":"full"}'); ws.close(1013); return; }
+            if (gone) { if (left) await store.dropMember(place.room, id); return; }
+            if (place.before) member.said = (JSON.parse(place.before) as Member).said; // a reconnect does not reset the pause
+            let r = await open(place.room, terrace);
+            while (r.closed) r = await open(place.room, terrace);
+            if (gone) { if (left) await store.dropMember(place.room, id); if (!r.clients.size) await shut(r); return; }
             room = r;
-            client = { id, member: { profile, pid, inst: instance, seen: Date.now(), since: Date.now() }, heard: Date.now() };
-            const before = (await store.members(key))[id];
-            if (before) client.member.said = (JSON.parse(before) as Member).said; // a reconnect does not reset the pause
+            client = { id, member, heard: Date.now() };
             r.clients.set(ws, client);
-            await store.setMembers(key, { [id]: JSON.stringify(client.member) });
             ws.send(JSON.stringify({ type: 'welcome', id, terrace }));
             await housekeeping(r);
-          }).catch((e) => { console.error(e); ws.close(1011); });
+          })().catch((e) => { console.error(e); ws.close(1011); });
         } else if (m?.type === 'taunt' && room && client) {
           taunt(room, client, m.n);
         } else if (m?.type === 'input' && room && client) {
           const input: Input = { tugs: Number(m.tugs) || 0, pull: m.pull === true, dheel: m.dheel === true, reel: Number(m.reel) || 0, seq: Number.isInteger(m.seq) ? m.seq : undefined };
           if (room.world) applyInput(room.world, client.id, input);
-          else void store.publish(`in:${room.key}`, JSON.stringify({ id: client.id, input })).catch(console.error);
+          else {
+            const had = room.pressed.get(client.id); // taps and reeling add up, the rest is as it is now
+            room.pressed.set(client.id, had ? { ...input, tugs: had.tugs + input.tugs, reel: had.reel + input.reel } : input);
+          }
         }
       });
       ws.on('close', () => {
@@ -239,6 +267,7 @@ export function createHub(store: Store, instance: string, max = MAX_ONLINE) {
     },
     async close() {
       for (const p of [...rooms.values()]) await shut(await p);
+      flush(); clearInterval(post); (await bus)?.();
     },
   };
 }

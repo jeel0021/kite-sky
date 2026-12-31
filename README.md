@@ -21,8 +21,14 @@ npm run build
 Without Redis the site works, but two players can land on different server instances and not see each
 other, and leaderboard scores are lost when an instance stops.
 
-Redis use: a few commands per second for each busy terrace. Game pictures (15 a second) go through
-Redis only when a terrace's players are spread over more than one instance. Check your plan's limits.
+**Keep the server and Redis in the same place, near the players.** `vercel.json` runs the server in Mumbai
+(`bom1`). With Redis on another continent every trip to it takes about a fifth of a second.
+
+Redis use: one command a second for each terrace, a few for every join, and about 18 for every kite cut or caught. When a terrace's
+players are spread over more than one server instance, each instance also posts all its news as one message, at most 15 times a
+second. A simulated full house (50 people, 5 terraces, 2 instances) used 75 to 100 commands a second. Check your plan's limits.
+
+Computer neighbours fill a terrace: six for one person, one less for each person who joins, none from seven people on.
 
 `MAX_ONLINE` (default 50) is how many people can play online together. Everybody after that is told the
 game is full and gets in when a place is free. Raise it together with the Vercel and Redis plans. The

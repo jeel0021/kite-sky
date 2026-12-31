@@ -83,7 +83,7 @@ class Prediction {
 export function onlineSession(terrace: number, profile: Profile, secret: string): Session {
   const tab = Math.random().toString(36).slice(2, 10);
   let ws: WebSocket, closed = false, full = false, fails = 0, delay = 500, events: (Ev | Note)[] = [];
-  let retry: ReturnType<typeof setTimeout>, renew: ReturnType<typeof setTimeout>, heard = 0;
+  let retry: ReturnType<typeof setTimeout>, renew: ReturnType<typeof setTimeout>, heard = 0, shown = false; // `shown`: this connection has brought a picture
   let shots: View[] = [], clock = 0; // `clock` is our estimate of the server's time
   const mine = new Prediction();
   const s: Session = {
@@ -123,7 +123,7 @@ export function onlineSession(terrace: number, profile: Profile, secret: string)
   /** Open a connection. A renewal keeps the old one until the new one has shown its first picture. */
   function connect(old?: WebSocket) {
     const next = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/api/ws`), unpack = unpacker();
-    if (!old) ws = next;
+    if (!old) { ws = next; shown = false; }
     heard = Date.now();
     next.onopen = () => next.send(JSON.stringify({ type: 'join', terrace: TERRACES[terrace].id, secret, tab, ...profile, design: { ...profile.design, photo: undefined } }));
     next.onmessage = (e) => {
@@ -134,6 +134,7 @@ export function onlineSession(terrace: number, profile: Profile, secret: string)
       if (m.type === 'full') full = true; // the server closes the line after this
       if (m.type !== 'state') return;
       const v = unpack(m);
+      shown = true;
       if (!v) { if (next === ws && m.events) events.push(...m.events); return; } // the next full picture is at most two seconds away
       if (next !== ws) { if (!old) return; const was = ws; ws = next; was.onclose = null; was.onmessage = null; was.close(); }
       if (shots.length && v.t < shots.at(-1)!.t - 2) shots = [];
@@ -162,7 +163,7 @@ export function onlineSession(terrace: number, profile: Profile, secret: string)
   const ping = setInterval(() => {
     const state = ws.readyState;
     if (state === WebSocket.CLOSING || state === WebSocket.CLOSED) return; // already on its way back
-    if (Date.now() - heard > (state === WebSocket.OPEN ? 4000 : 10_000)) again();
+    if (Date.now() - heard > (shown ? 4000 : 12_000)) again();
     else if (state === WebSocket.OPEN) ws.send('{"type":"ping"}');
   }, 2000);
   return s;
