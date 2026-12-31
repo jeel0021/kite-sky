@@ -17,6 +17,12 @@ export const metadata: Metadata = {
 };
 export const viewport: Viewport = { width: 'device-width', initialScale: 1, viewportFit: 'cover', themeColor: '#09090b' };
 
+// Runs before anything else, in words even an old browser understands. There the game itself could not say why it does not start.
+const tooOld = `try{new Function('a','a??={};class B{static{}}');if(!window.WebGL2RenderingContext||!CSS.supports('translate','0'))throw 0}catch(e){document.getElementById('old').removeAttribute('hidden')}`;
+
 export default function RootLayout({ children }: { children: React.ReactNode }) {
-  return <html lang="en" className={`${ui.variable} ${body.variable} ${title.variable}`}><body>{children}</body></html>;
+  return <html lang="en" className={`${ui.variable} ${body.variable} ${title.variable}`}><body>{children}
+    <div id="old" hidden>This browser is too old for Kite Sky. / यह ब्राउज़र पुराना है। / આ બ્રાઉઝર જૂનું છે. <a href="https://play.google.com/store/apps/details?id=com.android.chrome">Update Chrome</a></div>
+    <script dangerouslySetInnerHTML={{ __html: tooOld }} />
+  </body></html>;
 }

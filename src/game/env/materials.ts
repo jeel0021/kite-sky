@@ -20,13 +20,28 @@ export async function settled(patience: number) {
 }
 
 // Pictures are decoded away from the main thread, already turned the way the graphics card wants them.
-const loader = new THREE.ImageBitmapLoader(loads).setOptions({ imageOrientation: 'flipY', premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
+const HOW: ImageBitmapOptions = { imageOrientation: 'flipY', premultiplyAlpha: 'none', colorSpaceConversion: 'none' };
+const loader = new THREE.ImageBitmapLoader(loads).setOptions(HOW), again = new THREE.ImageBitmapLoader(new THREE.LoadingManager()).setOptions(HOW);
+const asleep = new WeakMap<THREE.Texture, string>();
+/** Bring back pictures whose memory was given up by dispose(). True when all of them are here. */
+export async function wake(textures: Iterable<THREE.Texture>, alive: () => boolean) {
+  const all = await Promise.all([...textures].filter((t) => asleep.has(t)).map(async (t) => {
+    try {
+      const image = await again.loadAsync(asleep.get(t)!);
+      if (!alive()) return image.close();
+      t.image = image; t.needsUpdate = true; asleep.delete(t);
+      return true;
+    } catch { return false; }
+  }));
+  return all.every(Boolean);
+}
 /** A picture from public/art. The surface keeps its plain look until (and unless) it loads. */
 export function loadTexture(path: string, apply: (t: THREE.Texture) => void, colour = true) {
-  loader.load(`/art/${path}.webp`, (image) => {
+  const url = `/art/${path}.webp`;
+  loader.load(url, (image) => {
     const t = new THREE.Texture(image);
     t.flipY = false; t.needsUpdate = true;
-    t.addEventListener('dispose', () => image.close());
+    t.addEventListener('dispose', () => { (t.image as ImageBitmap).close(); asleep.set(t, url); });
     if (colour) t.colorSpace = THREE.SRGBColorSpace;
     t.anisotropy = 8;
     apply(t);

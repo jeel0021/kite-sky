@@ -74,21 +74,25 @@ async function startTune() {
     tune = ctx.createBufferSource(); tune.buffer = buffer; tune.loop = true; tune.loopStart = 0.1; tune.loopEnd = 0.1 + ROUND[name]; tune.connect(music); tune.start(0, 0.1);
   } catch { loops.delete(name); if (playing === name) playing = ''; }
 }
-async function sound(url: string) {
+async function sound(url: string, keep?: (bytes: ArrayBuffer) => void) {
   const r = await fetch(url, { priority: 'low' });
   if (!r.ok) throw new Error(`${r.status} ${url}`);
-  return ctx!.decodeAudioData(await r.arrayBuffer());
+  const bytes = await r.arrayBuffer();
+  keep?.(bytes.slice(0));
+  return ctx!.decodeAudioData(bytes);
 }
 
 // ---- Meme voices ----
 const pack = new Map<string, AudioBuffer>(), asked = new Set<string>(), director = createDirector();
+/** Voices stay as small as they came, and are unpacked when one is said: all of them unpacked take 25 times the memory. */
+const voices = new Map<string, { bytes: ArrayBuffer; long: number }>();
 /** Fetch the effects and the voices of one language, four at a time. A file that is missing or broken is simply never used. */
 export async function loadMemes(lang: Lang) {
   if (!ctx) return;
   const list = [...EFFECTS.map((f) => `fx/${f}`), ...CLIPS.filter((c) => c[lang]).map((c) => `memes/${c.file}`)].filter((f) => !asked.has(f));
   list.forEach((f) => asked.add(f));
   await Promise.all([0, 1, 2, 3].map(async () => {
-    for (let f = list.shift(); f; f = list.shift()) { try { pack.set(f, await sound(`/audio/${f}.m4a`)); } catch (e) { console.warn('Sound left out:', String(e)); } }
+    for (let f = list.shift(); f; f = list.shift()) { try { let bytes: ArrayBuffer; const buffer = await sound(`/audio/${f}.m4a`, (b) => { bytes = b; }); if (f.startsWith('memes/')) voices.set(f, { bytes: bytes!, long: buffer.duration }); else pack.set(f, buffer); } catch (e) { console.warn('Sound left out:', String(e)); } }
   }));
 }
 
@@ -112,10 +116,10 @@ export function setEar(at: At, to: At) {
 /** Something happened. Plays the fitting joke at once, or nothing. `roof` is where a neighbour stands, `only` a soundboard button. */
 export function meme(on: Moment, roof?: At, only?: number): Cue | null {
   if (!ctx || ctx.state !== 'running' || !levels.voice) return null;
-  const t = ctx.currentTime, cue = director.ask(on, t, levels.mode, levels.lang, (c: Clip) => pack.get(`memes/${c.file}`)?.duration ?? 0, only);
+  const t = ctx.currentTime, cue = director.ask(on, t, levels.mode, levels.lang, (c: Clip) => voices.get(`memes/${c.file}`)?.long ?? 0, only);
   if (!cue) return null;
   if (now) { const old = now; old.gain.gain.cancelScheduledValues(t); old.gain.gain.setTargetAtTime(0, t, 0.012); for (const s of old.sources) s.stop(t + 0.08); }
-  const gain = ctx.createGain(), sources: AudioBufferSourceNode[] = [];
+  const gain = ctx.createGain(), sources: AudioBufferSourceNode[] = [], mine = { gain, sources };
   gain.connect(voice);
   let out: AudioNode = gain;
   if (roof && RULES[on].roof) {
@@ -124,17 +128,17 @@ export function meme(on: Moment, roof?: At, only?: number): Cue | null {
     if (p.positionX) { p.positionX.value = roof.x; p.positionY.value = roof.y; p.positionZ.value = roof.z; } else p.setPosition(roof.x, roof.y, roof.z);
     p.connect(gain); out = p;
   }
-  const start = (name: string, at: number, level: number) => {
-    const buffer = pack.get(name);
+  const start = (buffer: AudioBuffer | undefined, at: number, level: number) => {
     if (!buffer) return 0;
     const s = ctx!.createBufferSource(), g = ctx!.createGain();
     s.buffer = buffer; g.gain.value = level; s.connect(g).connect(out); s.start(at); sources.push(s);
     return buffer.duration;
   };
   let at = t;
-  for (const f of cue.sting) at += start(`fx/${f}`, at, 0.62);
-  const long = start(`memes/${cue.clip.file}`, t + cue.wait, 1), end = Math.max(at, t + cue.wait + long);
-  now = { gain, sources };
+  for (const f of cue.sting) at += start(pack.get(`fx/${f}`), at, 0.62);
+  const said = voices.get(`memes/${cue.clip.file}`), long = said?.long ?? 0, end = Math.max(at, t + cue.wait + long);
+  now = mine;
+  if (said) ctx.decodeAudioData(said.bytes.slice(0)).then((b) => { if (now === mine) start(b, t + cue.wait, 1); }).catch(() => {});
   // The band plays under the voice and comes back when it is done.
   duck.gain.cancelScheduledValues(t); duck.gain.setTargetAtTime(0.28, t, 0.03); duck.gain.setTargetAtTime(1, end - 0.05, 0.25);
   dispatchEvent(new CustomEvent('meme', { detail: { on, file: cue.clip.file, sting: cue.sting, rare: cue.rare, cutIn: cue.cutIn, start: t, voice: t + cue.wait, end, late: ctx.baseLatency + (ctx.outputLatency || 0) } }));

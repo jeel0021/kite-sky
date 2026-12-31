@@ -78,6 +78,8 @@ export class Backdrop {
     if (!this.todo.length) { this.forget(); this.ready = this.group.visible = true; }
     return true;
   }
+  /** Nothing is waiting to be drawn. */
+  get done() { return !this.todo.length; }
   private shot?: THREE.WebGLRenderTarget;
   private forget() { this.shot?.depthTexture?.dispose(); this.shot?.dispose(); this.shot = undefined; }
 

@@ -96,8 +96,10 @@ export default function Game({ mode, save, t, onFinish, onExit, onAgain, onAlone
       props.current.onFinish(r);
     };
 
+    let skip = false;
     const loop = (now: number) => {
       frame = requestAnimationFrame(loop);
+      if (scene.pace > 1 && (skip = !skip)) return;
       const real = Math.min(0.1, (now - last) / 1000);
       last = now;
       slow = Math.max(0, slow - real);

@@ -6,7 +6,7 @@ import { EYE, gaze, HAND, mulberry, nearest, round, sight, type KiteView, type V
 import { buildCity } from './env/city';
 import { Backdrop, STILL } from './env/backdrop';
 import type { Kind } from './env/batch';
-import { loadTexture, loads, makeMaterials, settled, type MaterialName, type Tier } from './env/materials';
+import { loadTexture, loads, makeMaterials, settled, wake, type MaterialName, type Tier } from './env/materials';
 import { placeProps } from './env/props';
 import { SkyDome } from './env/sky';
 import { KiteFactory } from './kites';
@@ -164,7 +164,7 @@ export class Scene {
       await rest(); if (this.disposed) return;
       this.sharpen();
       while (this.back.update()) { await this.breath(); if (this.disposed) return; }
-      this.ownLayers();
+      this.ownLayers(); this.unload();
       loads.onLoad = ((was) => () => { was?.(); if (!this.disposed) { this.renderer.shadowMap.needsUpdate = true; this.back.refresh(); } })(loads.onLoad); // a picture that comes late
       progress(0.97);
       await rest(); if (this.disposed) return;
@@ -216,6 +216,30 @@ export class Scene {
   }
   /** From now on the camera sees only what moves; the town and the sky are in the pictures. */
   private ownLayers() { this.camera.layers.set(0); this.sky.dome.visible = false; }
+  /** The town is in the pictures now, so the phone may forget what it was made of. Before it is drawn again, `recall` brings its pictures back. */
+  private unload() {
+    const still = new Set<THREE.Object3D>(), kept = new Set<THREE.Texture>();
+    this.town.traverse((o) => still.add(o));
+    this.scene.traverse((o) => { if (!still.has(o)) this.texturesOf(o, kept); });
+    const gone = new Set<THREE.Texture>();
+    for (const o of still) { this.texturesOf(o, gone); (o as THREE.Mesh).geometry?.dispose(); if (o instanceof THREE.InstancedMesh) o.dispose(); }
+    for (const t of gone) if (!kept.has(t) && !t.isRenderTargetTexture) t.dispose();
+    this.here = false;
+  }
+  /** Are the town's pictures here to be drawn from? If not, fetch them (the browser has kept them); until then the old view stays. */
+  private here = true;
+  private calling = false;
+  private recall() {
+    if (this.here || this.calling) return this.here;
+    this.calling = true;
+    const need = new Set<THREE.Texture>();
+    this.town.traverse((o) => this.texturesOf(o, need));
+    void wake(need, () => !this.disposed).then(async (all) => {
+      if (!all) await new Promise((r) => setTimeout(r, 5000)); // no internet just now: try again a little later
+      this.calling = false; this.here = all; this.renderer.shadowMap.needsUpdate = true; // shadows fall from the town, so they are drawn with it
+    });
+    return false;
+  }
   /** Wait until the graphics chip has done what it was given, so that work never piles up on a small one. */
   private breath = async () => {
     const gl = this.renderer.getContext() as WebGL2RenderingContext, done = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0), from = performance.now();
@@ -410,6 +434,9 @@ export class Scene {
 
   /** Drop resolution when frames come late, step by step; raise it again only when there is a lot of room. */
   private traded?: { fps: number; pixel: number };
+  /** 2: draw only every second time the screen asks. An even 60 looks smoother than a jumping 85, and the phone stays cooler. */
+  pace = 1;
+  private steady() { if (this.pace === 1 && this.hertz >= 110) { this.pace = 2; this.hertz /= 2; this.slow = 0; } else this.slow = -1e9; }
   private watchSpeed(dt: number) {
     if (this.fixed || this.time < 3) return;
     this.counted++; this.spent += dt;
@@ -419,9 +446,10 @@ export class Scene {
     this.slow = fps < this.hertz * 0.82 ? this.slow + 1 : 0;
     const sharpness = (to: number) => { this.pixel = to; this.renderer.setPixelRatio(to); this.resize(); };
     if (this.traded) { // did fewer dots buy any speed? If not, the picture was not the problem: give the sharpness back for good.
-      if (fps < this.traded.fps * 1.08) { sharpness(this.traded.pixel); this.slow = -1e9; }
+      if (fps < this.traded.fps * 1.08) { sharpness(this.traded.pixel); this.steady(); }
       this.traded = undefined;
     } else if (this.slow >= 2 && this.pixel > 1) { this.slow = 0; this.traded = { fps, pixel: this.pixel }; sharpness(Math.max(1, this.pixel * 0.82)); }
+    else if (this.slow >= 2) this.steady();
   }
 
   render(v: View, me: string, dt: number) {
@@ -452,7 +480,7 @@ export class Scene {
     this.camera.position.copy(eye);
     this.camera.rotation.set(this.look.pitch + Math.sin(this.time * 1.3) * 0.0022 + Math.cos(this.time * 53) * sh * 0.3, -this.look.yaw + Math.sin(this.time * 0.9) * 0.0022 + Math.sin(this.time * 47) * sh * 0.3, 0, 'YXZ');
     this.placed = !!mine || this.placed;
-    if (this.back.ready) { this.sharpen(); this.back.update(); }
+    if (this.back.ready) { this.sharpen(); if (!this.back.done && this.recall()) { this.back.update(); if (this.back.done) this.unload(); } }
     this.sky.update(dt);
     this.camera.updateMatrixWorld();
     const grip = this.placeHands(mine, dt);
@@ -680,11 +708,12 @@ export class Scene {
   /** Every picture in use, for sending to the graphics card and for throwing away. */
   private textures() {
     const all = new Set<THREE.Texture>([this.dot, this.ringMap, ...Object.values(this.handMaps)]);
-    this.scene.traverse((o) => {
-      for (const m of [(o as THREE.Mesh).material ?? []].flat() as (THREE.MeshStandardMaterial & { uniforms?: Record<string, THREE.IUniform> })[])
-        for (const x of [...Object.values(m), ...Object.values(m.uniforms ?? {}).map((u) => u.value)]) if ((x as THREE.Texture)?.isTexture) all.add(x as THREE.Texture);
-    });
+    this.scene.traverse((o) => this.texturesOf(o, all));
     return all;
+  }
+  private texturesOf(o: THREE.Object3D, into: Set<THREE.Texture>) {
+    for (const m of [(o as THREE.Mesh).material ?? []].flat() as (THREE.MeshStandardMaterial & { uniforms?: Record<string, THREE.IUniform> })[])
+      for (const x of [...Object.values(m), ...Object.values(m.uniforms ?? {}).map((u) => u.value)]) if ((x as THREE.Texture)?.isTexture) into.add(x as THREE.Texture);
   }
 
   dispose() { this.disposed = true; if (!this.working) this.clear(); }
