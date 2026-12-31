@@ -151,7 +151,7 @@ export function tug(f: Flyer) {
   f.power = Math.min(1.5, f.power + 0.5);
   const loose = Math.min(f.slack, TUG_SLACK), firm = 1 - loose / TUG_SLACK; // the arm first takes in what hangs loose; only the rest of the pull reaches the kite
   f.slack -= loose;
-  f.vel = Math.min(26, f.vel + 7.5 * kiteById(f.kiteId).speed * (0.5 + 0.5 * firm));
+  f.vel = Math.min(30, f.vel + 9.5 * kiteById(f.kiteId).speed * (0.5 + 0.5 * firm));
   if (f.len > MIN_LEN) { f.len = Math.max(MIN_LEN, f.len - TUG_LINE * winding(f) * firm); f.slide = Math.min(16, f.slide + 5 * arm); }
 }
 
@@ -191,7 +191,7 @@ export function fly(f: Flyer, ground: Wind, dt: number) {
   if (f.pull) { // a steady pull: slower than quick taps, but it holds the nose on its course
     f.power = Math.max(f.power, 0.42);
     // With no wind only line coming in keeps a kite up, so with none left to take in it sinks until line is let out again.
-    f.vel += (9.5 * kite.speed * (f.len <= MIN_LEN && wind.s < 0.5 ? 0.35 : 1) - f.vel) * Math.min(1, dt * 4);
+    f.vel += (15 * kite.speed * (f.len <= MIN_LEN && wind.s < 0.5 ? 0.35 : 1) - f.vel) * Math.min(1, dt * 4);
     if (f.slack > 0.05) { f.slack = Math.max(0, f.slack - 4 * dt); f.slide = Math.max(f.slide, 4.5); } // loose line first
     else if (f.len > MIN_LEN) { f.len = Math.max(MIN_LEN, f.len - 2.2 * winding(f) * dt); f.slide = Math.max(f.slide, 4.5); }
   }
@@ -205,7 +205,7 @@ export function fly(f: Flyer, ground: Wind, dt: number) {
   f.vel *= Math.exp(-dt * 2.6);
   const lift = 0.62 + 0.14 * wind.s * kite.lift; // the angle this wind can hold the kite at
   let du = Math.sin(f.heading) * f.vel + wind.x * 1.8;
-  let dv = Math.cos(f.heading) * f.vel + (lift - f.el) * 2.4 * wind.s * kite.lift;
+  let dv = Math.cos(f.heading) * f.vel + (lift - f.el) * (2.4 + (f.dheel ? 0 : 0.16 * far)) * wind.s * kite.lift; // held against the wind it climbs back to that angle in a few seconds, on any length of line
   // Air, from the wind or from being pulled through it, carries the weight. Too little and the kite sinks, a heavy one first.
   const carry = Math.min(1, (wind.s + 0.05 * f.vel) / (0.35 * kite.weight)), over = clamp((f.el - 1.05) / 0.15, 0, 1);
   dv -= 4 * kite.weight * (1 - carry * carry);
@@ -219,14 +219,14 @@ export function fly(f: Flyer, ground: Wind, dt: number) {
     du += wind.x * 1.8;
     dv -= 1.3 / kite.lift;
     // Line leaves the reel faster than the kite takes it, most of all in a weak wind. The rest hangs.
-    f.slack += (Math.min(5, (0.014 * far) / Math.max(0.35, wind.s)) - f.slack) * Math.min(1, dt * 2.5);
+    f.slack += (Math.min(5, (0.008 * far) / Math.max(0.35, wind.s)) - f.slack) * Math.min(1, dt * 2.5);
   } else if (f.slack > 0) { // held again, the kite drifts back on the wind until the line is straight
     const out = f.slack * (1 - Math.exp(-dt * (0.4 + 1.8 * wind.s)));
     f.slack = f.slack - out < 0.005 ? 0 : f.slack - out; f.len = Math.min(MAX_LEN, f.len + out);
   }
-  if (f.contact) { du *= 0.15; dv *= 0.35; } // crossed lines catch on each other
+  if (f.contact) { du *= 0.3; dv *= 0.5; } // crossed lines catch on each other, but they slide
   const pullOf = (1 - 0.6 * over) * 0.2 * wind.s * wind.s * kite.size * kite.size + 0.55 * f.power + f.vel * 0.008;
-  const hold = f.dheel ? 0.35 : 1 - 0.65 * Math.min(1, f.slack / (0.012 * far)); // a hanging line passes on little of the pull
+  const hold = f.dheel ? 0.35 : 1 - 0.65 * Math.min(1, f.slack / (0.007 * far)); // a hanging line passes on little of the pull
   f.tension += (pullOf * hold - f.tension) * Math.min(1, dt * 9);
   // Paper is light but the air it drags along is not: the kite swings into a new course, it does not jump into it.
   const grip = 1 - Math.exp((-dt * 7) / kite.weight);

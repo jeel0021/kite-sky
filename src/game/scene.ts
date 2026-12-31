@@ -13,7 +13,7 @@ import { KiteFactory, KNOT, TIES } from './kites';
 import { CAST, People, POSE } from './people';
 import { Thread } from './thread';
 
-type KiteObj = { group: THREE.Group; face: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>; line: Thread; bridle: Thread; /** the knot the line is tied to */ knot: THREE.Vector3; /** how far the middle of the line hangs or trails off the straight way, in metres; where that straight middle was; and how far the last tug has run up the line, 0..1 */ belly: THREE.Vector3; mid: THREE.Vector3; wave: number; power: number; /** how fast the nose is seen to turn */ turn: number; label?: THREE.Sprite; key: string; pos: THREE.Vector3; heading: number; seen: boolean; hurt: number; /** where another line saws on this one: how far along, how firmly we draw it, and whether it is the lower of the two */ hook: { p: THREE.Vector3; way: THREE.Vector3; t: number; far: number; push: number; k: number; on: boolean; under: boolean }; /** the body that flies it */ body: { who: number; flip: boolean; cuts: number; glad: number; hand: THREE.Vector3 | null } };
+type KiteObj = { group: THREE.Group; face: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>; line: Thread; bridle: Thread; /** the knot the line is tied to */ knot: THREE.Vector3; /** how far the middle of the line hangs or trails off the straight way, in metres; and where that straight middle was */ belly: THREE.Vector3; mid: THREE.Vector3; /** how fast the nose is seen to turn */ turn: number; label?: THREE.Sprite; key: string; pos: THREE.Vector3; heading: number; seen: boolean; hurt: number; /** where another line saws on this one: how far along, how firmly we draw it, and whether it is the lower of the two */ hook: { p: THREE.Vector3; /** how far it is bent there, as an angle seen from the eye */ bend: THREE.Vector3; t: number; far: number; k: number; on: boolean; under: boolean }; /** the body that flies it */ body: { who: number; flip: boolean; cuts: number; glad: number; hand: THREE.Vector3 | null } };
 type LooseObj = { face: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>; line: Thread; ring: THREE.Sprite; pos: THREE.Vector3; size: number; trail: THREE.Vector3[] };
 export type Quality = 'auto' | Tier;
 
@@ -392,7 +392,7 @@ export class Scene {
     this.scene.add(group, line, bridle);
     let label: THREE.Sprite | undefined;
     if (!mine) { label = nameTag(f.name, f.design.a); this.scene.add(label); }
-    return { group, face, line, bridle, knot: V(f.x, f.y, f.z), belly: V(), mid: V(), wave: 1, power: 0, turn: 0, label, key: JSON.stringify([mine || f.name, f.design, f.kiteId, f.manjhaId, mine]), pos: V(f.x, f.y, f.z), heading: f.heading, seen: true, hurt: 0, hook: { p: V(), way: V(), t: 0.5, far: 1, push: 0, k: 0, on: false, under: false }, body: { who: [...f.id].reduce((n, c) => (n * 31 + c.charCodeAt(0)) >>> 0, 7) % CAST, flip: false, cuts: f.cuts, glad: 0, hand: null } };
+    return { group, face, line, bridle, knot: V(f.x, f.y, f.z), belly: V(), mid: V(), turn: 0, label, key: JSON.stringify([mine || f.name, f.design, f.kiteId, f.manjhaId, mine]), pos: V(f.x, f.y, f.z), heading: f.heading, seen: true, hurt: 0, hook: { p: V(), bend: V(), t: 0.5, far: 1, k: 0, on: false, under: false }, body: { who: [...f.id].reduce((n, c) => (n * 31 + c.charCodeAt(0)) >>> 0, 7) % CAST, flip: false, cuts: f.cuts, glad: 0, hand: null } };
   }
 
   private drop(...list: (THREE.Object3D | undefined)[]) {
@@ -475,12 +475,13 @@ export class Scene {
     const eye = this.eye.set(base.hx + EYE.x, base.hy + EYE.y, base.hz + EYE.z), own = this.kites.get(me), flying = own && mine && !mine.down;
     const { pitch, yaw } = flying ? gaze(own.pos, eye) : { pitch: 0.06, yaw: 0 };
     const ease = 1 - (1 - this.intro) ** 3, p = -0.2 + (pitch + 0.2) * ease; // the game opens on the terrace, then looks up
-    const turn = this.intro < 1 ? 1 : 1 - Math.exp(-dt * 2.6); // the head turns, however far round the kite has gone
+    // The head follows the kite, however far round it goes, but not at once: first the kite is seen to fly off, and the further it gets the quicker we turn.
+    const gap = Math.hypot(round(this.look.yaw, yaw) - this.look.yaw, p - this.look.pitch), turn = this.intro < 1 ? 1 : 1 - Math.exp(-dt * (1.2 + 4 * gap));
     this.look.yaw += (round(this.look.yaw, yaw) - this.look.yaw) * turn; this.look.pitch += (p - this.look.pitch) * turn;
     this.focus += ((mine?.contact ? 1 : 0) - this.focus) * (1 - Math.exp(-dt * 3)); // lean in while lines are locked
     if (Math.abs(this.camera.fov - this.fov * (1 - 0.12 * this.focus)) > 0.01) { this.camera.fov = this.fov * (1 - 0.12 * this.focus); this.camera.updateProjectionMatrix(); }
     this.shake *= Math.exp(-dt * 5);
-    const sh = this.shake * 0.05 + (mine?.contact ? 0.006 + mine.tension * 0.004 : 0);
+    const sh = this.shake * 0.05 + (mine?.contact ? 0.0015 + mine.tension * 0.001 : 0);
     // Breathing and shaking turn the head a little; the eye itself stays in its place, because the town is a picture seen from there.
     this.camera.position.copy(eye);
     this.camera.rotation.set(this.look.pitch + Math.sin(this.time * 1.3) * 0.0022 + Math.cos(this.time * 53) * sh * 0.3, -this.look.yaw + Math.sin(this.time * 0.9) * 0.0022 + Math.sin(this.time * 47) * sh * 0.3, 0, 'YXZ');
@@ -508,7 +509,7 @@ export class Scene {
       o.heading += swing;
       if (dt > 0) o.turn += (Math.max(-5, Math.min(5, swing / dt)) - o.turn) * (1 - Math.exp(-dt * 8));
       o.group.position.copy(o.pos); o.group.scale.setScalar(this.near(o.pos));
-      const buzz = f.contact ? Math.sin(this.time * 61) * 0.05 : 0;
+      const buzz = f.contact ? Math.sin(this.time * 61) * 0.015 : 0;
       o.group.lookAt(isMe ? this.camera.position : V(f.hx, f.hy + 1.6, f.hz + 1));
       o.group.rotateZ(o.heading * -1 + buzz);
       // The bridle holds the nose towards the flyer. A tight line sets the paper square to the wind; on a slack one it lies down and rocks on its bow.
@@ -549,24 +550,18 @@ export class Scene {
       const flat = Math.hypot(end.x - hand.x, end.z - hand.z) || 1, ax = (hand.z - end.z) / flat, az = (end.x - hand.x) / flat; // sideways, whichever way the line runs
       // The belly of the line. Its own weight bends it, less the harder the kite pulls; loose line bends it further, by as much as those metres
       // take up in a shallow bow (3/8 of length times slack, squared); and the air holds it back when the kite darts off.
-      const firm = 0.14 + Math.max(0, f.tension), hang = Math.min(0.17 * len, Math.hypot((0.0042 * len * len) / 50 / firm, Math.sqrt(0.375 * len * f.slack)));
+      const firm = 0.14 + Math.max(0, f.tension), hang = Math.min(0.17 * len, Math.hypot((0.0022 * len * len) / 50 / firm, Math.sqrt(0.375 * len * f.slack)));
       bent.addVectors(hand, end).multiplyScalar(0.5);
       const trail = V().subVectors(o.mid, bent); o.mid.copy(bent);
-      if (dt > 0 && trail.length() < 8) { const way = V().subVectors(end, hand).divideScalar(len); trail.addScaledVector(way, -trail.dot(way)).multiplyScalar((0.002 * len) / firm / dt).clampLength(0, 0.03 * len); } else trail.set(0, 0, 0);
+      if (dt > 0 && trail.length() < 8) { const way = V().subVectors(end, hand).divideScalar(len); trail.addScaledVector(way, -trail.dot(way)).multiplyScalar((0.0008 * len) / firm / dt).clampLength(0, 0.012 * len); } else trail.set(0, 0, 0);
       const sway = v.wind.x * 0.3 * hang; trail.x += sway * ax; trail.z += sway * az; trail.y -= (hang * flat) / len;
       o.belly.lerp(trail, 1 - Math.exp(-dt * (4 + 7 * f.tension)));
-      // A tug runs up the line to the kite as one ripple.
-      if (f.power > o.power + 0.25) o.wave = 0; else o.wave = Math.min(1, o.wave + (dt * 130) / len);
-      o.power = f.power;
-      const hum = f.contact ? 0.0009 * len : 0, kick = o.wave < 1 ? Math.min(0.45, 0.008 * len) * (1 - 0.6 * o.wave) : 0, time = this.time;
       const look = o.line.material.uniforms; // a line in a pench stands out
       look.minPx.value = f.id === me ? 1.9 : 1.15 + held * 0.9; look.opacity.value = f.id === me ? 1 : 0.85 + held * 0.15;
       look.under.value.y = o.hook.under ? held : 0;
       o.line.lay((s, out) => {
         const bow = 4 * s * (1 - s);
         out.lerpVectors(hand, end, s).addScaledVector(o.belly, bow);
-        if (hum) { const off = Math.sin(s * 34 - time * 70) * hum * bow; out.x += off * ax; out.z += off * az; }
-        if (kick) out.y += kick * bow * Math.exp(-(((s - o.wave) / 0.07) ** 2));
         if (held > 0.01) { // hooked, it hangs in two shorter bows, one on each side of the other line
           const near = s < t, part = near ? t : 1 - t, q = near ? s / t : (s - t) / (1 - t);
           if (near) bent.lerpVectors(hand, p, q); else bent.lerpVectors(p, end, q);
@@ -586,8 +581,8 @@ export class Scene {
   }
 
   /**
-   * Where lines saw at each other both are bent through one place in the world, a hand's breadth apart in depth: the line
-   * the rules call `over` nearer to us, the other just behind it. The place glides, so neither line ever jumps.
+   * Where lines saw at each other both are bent a little towards one place, a hand's breadth apart in depth: the line
+   * the rules call `over` nearer to us, the other just behind it. The bend glides, so neither line ever jumps.
    */
   private crossLines(v: View, me: string, ropes: Rope[], dt: number) {
     const hooks = this.hooks; hooks.length = 0;
@@ -598,19 +593,21 @@ export class Scene {
       const a = ropes.find((r) => r.f.id === c.a), b = ropes.find((r) => r.f.id === c.b);
       if (!a || !b) continue;
       const a0 = off(a.hand), a1 = off(a.o.knot), b0 = off(b.hand), b1 = off(b.o.knot), hit = sight(a0, a1, b0, b1);
-      const push = Math.max(-1, Math.min(1, b.f.tension + b.f.slide * 0.06 - a.f.tension - a.f.slide * 0.06)), shiver = Math.sin(this.time * 58) * 0.0025;
-      // Seen from here they cross at this place. When the drawn lines just miss each other, both lean over to where the rules say they touch.
+      const push = Math.max(-1, Math.min(1, b.f.tension + b.f.slide * 0.06 - a.f.tension - a.f.slide * 0.06));
+      // Seen from here they cross at this place. When the drawn lines just miss each other, both lean over a little to where the rules say they touch.
       const way = (hit ? a0.clone().lerp(a1, hit[0]) : V(c.x, c.y, c.z).sub(eye)).normalize();
       const ta = hit ? hit[0] : nearest(way, a0, a1)[0], tb = hit ? hit[1] : nearest(way, b0, b1)[0];
       const far = Math.max(0.6, (a0.lerp(a1, ta).length() + b0.lerp(b1, tb).length()) / 2);
       const side = Math.max(-1, Math.min(1, (right.dot(b1) / b1.length() - right.dot(a1) / a1.length()) * 8)); // fades through nothing when the kites pass each other
+      // The bend is measured from each line's own straight way and is only ever slight. Seen from far to the side the two may not
+      // quite touch; that is better than a line with a corner in it, tied to a place it does not pass.
+      const na = V().lerpVectors(a.hand, a.o.knot, ta).sub(eye).normalize(), nb = V().lerpVectors(b.hand, b.o.knot, tb).sub(eye).normalize(), both = na.clone().add(nb).multiplyScalar(0.5);
       [a, b].forEach((r, i) => {
         const h = r.o.hook, t = Math.min(0.97, Math.max(0.03, i ? tb : ta)), k = was.has(h) ? soft : 1;
-        h.t += (t - h.t) * k; h.far += (far - h.far) * k; h.push += (push * side - h.push) * k;
-        h.way.lerp(way, k).normalize();
+        h.t += (t - h.t) * k; h.far += (far - h.far) * k;
+        h.bend.lerp(both.clone().sub(i ? nb : na).addScaledVector(right, push * side * 0.022).clampLength(0, 0.045), k);
         h.under = c.over !== r.f.id;
-        const d = h.far * (h.under ? 1.004 : 0.996);
-        h.p.copy(eye).addScaledVector(h.way, d).addScaledVector(right, d * h.push * 0.022); h.p.y += d * shiver;
+        h.p.lerpVectors(r.hand, r.o.knot, h.t).sub(eye).normalize().add(h.bend).normalize().multiplyScalar(h.far * (h.under ? 1.004 : 0.996)).add(eye);
         h.on = true;
       });
       const mine = a.f.id === me || b.f.id === me, seen = b.f.id === me ? b : a;

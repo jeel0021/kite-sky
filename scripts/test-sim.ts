@@ -271,4 +271,12 @@ for (const kite of KITES) {
   console.log(`a full turn: ${free.toFixed(1)}s let go, ${dheel.toFixed(1)}s on dheel`);
   assert.ok(free > 1.4 && free < 2.3 && dheel < 4);
 }
+// A kite is never stuck: low over the roofs it climbs back by itself in a few seconds, and a pull to the side takes it well across the sky.
+for (const wind of [0.6, 1]) {
+  const make = (more: object) => Object.assign(aloft(addFlyer(createWorld(TERRACES[0], 1), 'me', { name: 'Me', kiteId: 'gulab', manjhaId: 'saada' })), { az: 0, el: 0.7, len: 45, heading: 0 }, more);
+  const low = make({ el: 0.25 }), side = make({ heading: Math.PI / 2 }); let t = 0;
+  while (low.el < 0.5 && t < 30) { fly(low, { x: 0, s: wind }, 1 / 60); t += 1 / 60; }
+  for (let i = 0; i < 120; i++) { applyTo(side, { ...still(), pull: true }); fly(side, { x: 0, s: wind }, 1 / 60); }
+  assert.ok(t < 9, `up again after ${t.toFixed(1)}s in wind ${wind}`); assert.ok(side.az > 0.4, `two seconds of pulling: ${side.az.toFixed(2)} round`);
+}
 console.log('sim: all checks passed');
