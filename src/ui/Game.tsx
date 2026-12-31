@@ -215,7 +215,8 @@ export default function Game({ mode, t, onFinish, onExit, onAgain, onAlone, onNe
       }
     };
     // Nothing moves until everything is ready: the first picture the player sees is already smooth.
-    const show = (part: number) => { if (!gone) setLoading(part); };
+    let playing = false; // once the game runs, nothing may bring the loading screen back
+    const show = (part: number) => { if (!gone && !playing) setLoading(part); };
     void (async () => {
       setLoading(0);
       await scene.load(show); if (gone) return;
@@ -229,7 +230,7 @@ export default function Game({ mode, t, onFinish, onExit, onAgain, onAlone, onNe
       };
       last = performance.now();
       frame = requestAnimationFrame(loop);
-      setLoading(null);
+      playing = true; setLoading(null);
       void loadMemes(props.current.save.lang); // only now: the game itself never waits for a joke
     })().catch((e) => { console.error(e); if (!gone) setNoGl(true); });
     return () => { gone = true; cancelAnimationFrame(frame); room.disconnect(); clearTimeout(hold.current); quiet(); session?.close(); scene.dispose(); };

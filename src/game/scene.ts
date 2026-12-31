@@ -6,14 +6,14 @@ import { EYE, gaze, HAND, mulberry, nearest, round, sight, type KiteView, type V
 import { buildCity } from './env/city';
 import { Backdrop, STILL } from './env/backdrop';
 import type { Kind } from './env/batch';
-import { loadTexture, loads, makeMaterials, settled, wake, type MaterialName, type Tier } from './env/materials';
+import { late, loadTexture, loads, makeMaterials, settled, wake, type MaterialName, type Tier } from './env/materials';
 import { placeProps } from './env/props';
 import { SkyDome } from './env/sky';
-import { KiteFactory } from './kites';
+import { KiteFactory, KNOT, TIES } from './kites';
 import { CAST, People, POSE } from './people';
 import { Thread } from './thread';
 
-type KiteObj = { group: THREE.Group; face: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>; line: Thread; label?: THREE.Sprite; key: string; pos: THREE.Vector3; heading: number; seen: boolean; hurt: number; /** where another line saws on this one: how far along, how firmly we draw it, and whether it is the lower of the two */ hook: { p: THREE.Vector3; way: THREE.Vector3; t: number; far: number; push: number; k: number; on: boolean; under: boolean }; /** the body that flies it */ body: { who: number; flip: boolean; cuts: number; glad: number; hand: THREE.Vector3 | null } };
+type KiteObj = { group: THREE.Group; face: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>; line: Thread; bridle: Thread; /** the knot the line is tied to */ knot: THREE.Vector3; /** how fast the nose is seen to turn */ turn: number; label?: THREE.Sprite; key: string; pos: THREE.Vector3; heading: number; seen: boolean; hurt: number; /** where another line saws on this one: how far along, how firmly we draw it, and whether it is the lower of the two */ hook: { p: THREE.Vector3; way: THREE.Vector3; t: number; far: number; push: number; k: number; on: boolean; under: boolean }; /** the body that flies it */ body: { who: number; flip: boolean; cuts: number; glad: number; hand: THREE.Vector3 | null } };
 type LooseObj = { face: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>; line: Thread; ring: THREE.Sprite; pos: THREE.Vector3; size: number; trail: THREE.Vector3[] };
 export type Quality = 'auto' | Tier;
 
@@ -142,6 +142,7 @@ export class Scene {
       this.scene.add(this.sparks, this.nose, this.camera);
       this.resize();
       await Promise.all([painting, settled(5000)]);
+      loads.onProgress = () => {}; // pictures that come later, like the kite of somebody who has just joined, are not part of getting ready
     });
   }
 
@@ -165,7 +166,8 @@ export class Scene {
       this.sharpen();
       while (this.back.update()) { await this.breath(); if (this.disposed) return; }
       this.ownLayers(); this.unload();
-      loads.onLoad = ((was) => () => { was?.(); if (!this.disposed) { this.renderer.shadowMap.needsUpdate = true; this.back.refresh(); } })(loads.onLoad); // a picture that comes late
+      this.factory.apart = true;
+      late.arrived = () => { if (!this.disposed) { this.renderer.shadowMap.needsUpdate = true; this.back.refresh(); } };
       progress(0.97);
       await rest(); if (this.disposed) return;
       this.hertz = await this.rate(); if (this.disposed) return;
@@ -254,6 +256,7 @@ export class Scene {
     void this.sky.heaven.begin(this.breath, () => !this.disposed).then(() => { if (!this.disposed) { this.sky.lightFromSky(); this.back.refresh(); } });
   };
   private placed = false;
+  private roof: { hx: number; hy: number; hz: number } = { hx: 0, hy: 0, hz: 0 };
   private eye = V();
   private draw() { this.renderer.render(this.scene, this.camera); }
 
@@ -385,10 +388,11 @@ export class Scene {
     const line = new Thread(mine ? 40 : 24, mine
       ? { color: manjhaById(f.manjhaId).color, world: 0.006, minPx: 1.9, maxPx: 7, glint: 0.8 }
       : { color: new THREE.Color(manjhaById(f.manjhaId).color).lerp(new THREE.Color('#ffffff'), 0.35).getStyle(), world: 0.004, minPx: 1.15, maxPx: 3, opacity: 0.85, glint: 0.4 });
-    this.scene.add(group, line);
+    const bridle = new Thread(5, { color: '#f4e9dc', world: 0.004, minPx: 0.7, maxPx: 2, opacity: 0.8, glint: 0 });
+    this.scene.add(group, line, bridle);
     let label: THREE.Sprite | undefined;
     if (!mine) { label = nameTag(f.name, f.design.a); this.scene.add(label); }
-    return { group, face, line, label, key: JSON.stringify([mine || f.name, f.design, f.kiteId, f.manjhaId, mine]), pos: V(f.x, f.y, f.z), heading: f.heading, seen: true, hurt: 0, hook: { p: V(), way: V(), t: 0.5, far: 1, push: 0, k: 0, on: false, under: false }, body: { who: [...f.id].reduce((n, c) => (n * 31 + c.charCodeAt(0)) >>> 0, 7) % CAST, flip: false, cuts: f.cuts, glad: 0, hand: null } };
+    return { group, face, line, bridle, knot: V(f.x, f.y, f.z), turn: 0, label, key: JSON.stringify([mine || f.name, f.design, f.kiteId, f.manjhaId, mine]), pos: V(f.x, f.y, f.z), heading: f.heading, seen: true, hurt: 0, hook: { p: V(), way: V(), t: 0.5, far: 1, push: 0, k: 0, on: false, under: false }, body: { who: [...f.id].reduce((n, c) => (n * 31 + c.charCodeAt(0)) >>> 0, 7) % CAST, flip: false, cuts: f.cuts, glad: 0, hand: null } };
   }
 
   private drop(...list: (THREE.Object3D | undefined)[]) {
@@ -396,6 +400,7 @@ export class Scene {
       if (!o) continue;
       o.removeFromParent();
       o.traverse((c) => {
+        (c.userData.gone as (() => void) | undefined)?.();
         const m = c as THREE.Mesh, mat = m.material as (THREE.Material & { map?: THREE.Texture }) | undefined;
         if (c instanceof Thread) m.geometry.dispose(); // kite faces share one geometry, owned by the factory
         if (c instanceof THREE.Sprite && mat?.map !== this.ringMap) mat?.map?.dispose();
@@ -462,7 +467,7 @@ export class Scene {
     this.time += dt;
     this.intro = Math.min(1, this.intro + dt / 2.2);
     const k = 1 - Math.exp(-dt * 16);
-    const mine = v.flyers.find((f) => f.id === me), base = mine ?? { hx: 0, hy: 0, hz: 0 };
+    const mine = v.flyers.find((f) => f.id === me), base = (this.roof = mine ?? this.roof); // for a moment without a place in the sky we stay on our roof: another roof means drawing the whole town again
     Thread.time.value = this.time;
     this.factory.time = this.time;
 
@@ -491,21 +496,28 @@ export class Scene {
       const isMe = f.id === me;
       let o = this.kites.get(f.id);
       const key = JSON.stringify([isMe || f.name, f.design, f.kiteId, f.manjhaId, isMe]);
-      if (o && o.key !== key) { this.drop(o.group, o.line, o.label); o = undefined; }
+      if (o && o.key !== key) { this.drop(o.group, o.line, o.bridle, o.label); o = undefined; }
       if (!o) this.kites.set(f.id, (o = this.newKite(f, isMe)));
       o.seen = true;
-      o.group.visible = o.line.visible = !f.down;
+      o.group.visible = o.line.visible = o.bridle.visible = !f.down;
       if (o.label) o.label.visible = !f.down;
       const target = V(f.x, f.y, f.z);
       if (o.pos.distanceTo(target) > 25) o.pos.copy(target);
       o.pos.lerp(target, isMe ? 1 - Math.exp(-dt * 24) : k);
-      o.heading += Math.atan2(Math.sin(f.heading - o.heading), Math.cos(f.heading - o.heading)) * k;
+      const swing = Math.atan2(Math.sin(f.heading - o.heading), Math.cos(f.heading - o.heading)) * (isMe ? 1 - Math.exp(-dt * 24) : k);
+      o.heading += swing;
+      if (dt > 0) o.turn += (Math.max(-5, Math.min(5, swing / dt)) - o.turn) * (1 - Math.exp(-dt * 8));
       o.group.position.copy(o.pos); o.group.scale.setScalar(this.near(o.pos));
       const buzz = f.contact ? Math.sin(this.time * 61) * 0.05 : 0;
       o.group.lookAt(isMe ? this.camera.position : V(f.hx, f.hy + 1.6, f.hz + 1));
       o.group.rotateZ(o.heading * -1 + buzz);
-      o.group.rotateX(-0.16 + Math.min(0.3, f.tension * 0.2));
-      o.group.rotateY(Math.sin(this.time * 2.3 + f.hx) * 0.1);
+      // The bridle holds the nose towards the flyer. A tight line sets the paper square to the wind; on a slack one it lies down and rocks on its bow.
+      const slackness = Math.exp(-f.tension * 2.4);
+      o.group.rotateX(0.1 + 0.34 * slackness);
+      o.group.rotateY(Math.max(-0.4, Math.min(0.4, o.turn * 0.09)) + Math.sin(this.time * 2.3 + f.hx) * 0.16 * slackness);
+      const tied = (p: THREE.Vector3, out: THREE.Vector3) => out.copy(p).multiplyScalar(o.face.scale.x * o.group.scale.x).applyQuaternion(o.group.quaternion).add(o.pos);
+      tied(KNOT, o.knot);
+      o.bridle.lay((s, out) => { if (s === 0.5) out.copy(o.knot); else { tied(TIES[s < 0.5 ? 0 : 1], out); out.lerp(o.knot, s < 0.5 ? s * 2 : 2 - s * 2); } });
       o.hurt += ((100 - f.health) / 100 - o.hurt) * k;
       const u = o.face.material.uniforms;
       u.damage.value = Math.max(0, o.hurt - 0.25); u.power.value += (Math.min(1, 0.6 * f.tension + 0.4 * f.power + f.vel * 0.02) - u.power.value) * k;
@@ -533,24 +545,25 @@ export class Scene {
       if (top && low && top.renderOrder < low.renderOrder) top.renderOrder = low.renderOrder + 0.01;
     }
     for (const { f, o, hand } of ropes) {
-      const len = hand.distanceTo(o.pos), end = o.pos, { p, t, k: held } = o.hook;
-      const slack = Math.max(0.004, 0.044 * Math.exp(-f.tension * 3)) * (1 - held * 0.7), drift = v.wind.x * 0.007 * Math.exp(-f.tension * 1.5) * (1 - held);
-      const hum = f.contact ? 0.0009 * len : f.power > 0.5 ? 0.02 * f.power : 0, time = this.time;
+      const end = o.knot, len = hand.distanceTo(end), { p, t, k: held } = o.hook;
       const flat = Math.hypot(end.x - hand.x, end.z - hand.z) || 1, ax = (hand.z - end.z) / flat, az = (end.x - hand.x) / flat; // sideways, whichever way the line runs
+      // A hanging line: its belly grows with its own length and weight and shrinks with the pull on it; straight up it has none.
+      const slack = Math.min(0.075, (0.011 * len) / 50 / (0.14 + Math.max(0, f.tension))) * (flat / len) * (1 - held * 0.7), drift = v.wind.x * 0.007 * Math.exp(-f.tension * 1.5) * (1 - held);
+      const hum = f.contact ? 0.0009 * len : f.power > 0.5 ? 0.02 * f.power * Math.min(1, len / 40) : 0, time = this.time;
       const look = o.line.material.uniforms; // a line in a pench stands out
       look.minPx.value = f.id === me ? 1.9 : 1.15 + held * 0.9; look.opacity.value = f.id === me ? 1 : 0.85 + held * 0.15;
       look.under.value.y = o.hook.under ? held : 0;
       o.line.lay((s, out) => {
-        const bow = Math.sin(Math.PI * s);
+        const bow = 4 * s * (1 - s);
         out.lerpVectors(hand, end, s);
         out.y -= bow * len * slack; const off = bow * len * drift + (hum ? Math.sin(s * 34 - time * 70) * hum * bow : 0); out.x += off * ax; out.z += off * az;
         if (held > 0.01) { if (s < t) bent.lerpVectors(hand, p, s / t); else bent.lerpVectors(p, end, (s - t) / (1 - t)); out.lerp(bent, held); }
       }, t);
     }
     const lead = this.kites.get(me); // a small arrow ahead of our kite's nose: this is where a pull will take it
-    this.nose.visible = !!(lead && flying);
+    this.nose.visible = !!(lead && flying && !mine.rise);
     if (lead) { this.nose.quaternion.copy(lead.group.quaternion); this.nose.scale.copy(lead.group.scale); this.nose.position.set(0, 1.75 * lead.group.scale.y, 0).applyQuaternion(lead.group.quaternion).add(lead.pos); }
-    for (const [id, o] of this.kites) if (!o.seen) { this.drop(o.group, o.line, o.label); this.kites.delete(id); }
+    for (const [id, o] of this.kites) if (!o.seen) { this.drop(o.group, o.line, o.bridle, o.label); this.kites.delete(id); }
     this.people.update(dt, fliers);
     this.moveLoose(v, k, dt);
     this.moveSparks(v, dt);
@@ -570,7 +583,7 @@ export class Scene {
     for (const c of v.contacts) {
       const a = ropes.find((r) => r.f.id === c.a), b = ropes.find((r) => r.f.id === c.b);
       if (!a || !b) continue;
-      const a0 = off(a.hand), a1 = off(a.o.pos), b0 = off(b.hand), b1 = off(b.o.pos), hit = sight(a0, a1, b0, b1);
+      const a0 = off(a.hand), a1 = off(a.o.knot), b0 = off(b.hand), b1 = off(b.o.knot), hit = sight(a0, a1, b0, b1);
       const push = Math.max(-1, Math.min(1, b.f.tension + b.f.slide * 0.06 - a.f.tension - a.f.slide * 0.06)), shiver = Math.sin(this.time * 58) * 0.0025;
       // Seen from here they cross at this place. When the drawn lines just miss each other, both lean over to where the rules say they touch.
       const way = (hit ? a0.clone().lerp(a1, hit[0]) : V(c.x, c.y, c.z).sub(eye)).normalize();
@@ -716,7 +729,7 @@ export class Scene {
       for (const x of [...Object.values(m), ...Object.values(m.uniforms ?? {}).map((u) => u.value)]) if ((x as THREE.Texture)?.isTexture) into.add(x as THREE.Texture);
   }
 
-  dispose() { this.disposed = true; if (!this.working) this.clear(); }
+  dispose() { this.disposed = true; loads.onProgress = late.arrived = () => {}; if (!this.working) this.clear(); }
 
   private clear() {
     this.canvas.removeEventListener('webglcontextrestored', this.restore);

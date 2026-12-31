@@ -193,4 +193,35 @@ for (const kite of KITES) {
   assert.ok(front && !front.back && front.t < 0.3 && !front.warned, `from the front: ${JSON.stringify(front)}`);
   assert.ok(back && back.back && back.t > BACK_TIME - 0.1 && back.warned > BACK_TIME - 0.1, `from behind: ${JSON.stringify(back)}`);
 }
+// A kite has weight and flies on a dome.
+{
+  const make = () => Object.assign(aloft(addFlyer(createWorld(TERRACES[0], 1), 'me', { name: 'Me', kiteId: 'gulab', manjhaId: 'saada' })), { az: 0, el: 0.6, len: 60, heading: 0 });
+  const calm = { x: 0, s: 1 }, dt = 1 / 120;
+  // Flown straight on, it follows a great circle: the plane through the hand that it started in.
+  const f = make(); f.heading = Math.PI / 2; f.sinceTug = 0;
+  const dir = () => [Math.cos(f.el) * Math.sin(f.az), Math.sin(f.el), Math.cos(f.el) * Math.cos(f.az)];
+  const nose = () => { const s = Math.sin(f.heading), c = Math.cos(f.heading); return [s * Math.cos(f.az) - c * Math.sin(f.el) * Math.sin(f.az), c * Math.cos(f.el), -s * Math.sin(f.az) - c * Math.sin(f.el) * Math.cos(f.az)]; };
+  const cross = (a: number[], b: number[]) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  const plane = cross(dir(), nose());
+  let off = 0;
+  for (let i = 0; i < 120 * 3; i++) {
+    const el = f.el, az = f.az; f.sinceTug = 0; f.vel = 14; fly(f, calm, dt);
+    // Only the dome is tested here, so the climb comes from the nose alone, without lift and weight.
+    f.el = el + ((f.az - az) * Math.cos(el)) / Math.tan(f.heading); f.v = 0;
+    off = Math.max(off, Math.abs(dir().reduce((n, x, j) => n + x * plane[j], 0)));
+  }
+  assert.ok(f.az > 0.5 && off < 0.03, `straight on is a great circle (${f.az.toFixed(2)} round, off by ${off.toFixed(3)})`);
+  // The turn starts gently, a pull stops it quickly, and it goes the way the nose leans.
+  for (const way of [-1, 1]) {
+    const g = make(); g.heading = way * 0.6; g.spin = -way; g.sinceTug = 0.31;
+    fly(g, calm, dt); const first = Math.abs(g.turn); for (let i = 0; i < 120; i++) fly(g, calm, dt);
+    assert.equal(Math.sign(g.turn), way, 'the nose falls to the side it leans to'); assert.ok(first < 0.2 && Math.abs(g.turn) > 1.2, 'slowly at first');
+    applyTo(g, { ...still(), tugs: 1 }); for (let i = 0; i < 24; i++) fly(g, calm, dt);
+    assert.ok(Math.abs(g.turn) < 0.12, `a pull stops the turn (${g.turn.toFixed(2)})`);
+  }
+  // It gathers speed and loses it; it never jumps to another course.
+  const h = make(); h.heading = 1.2; let was = { u: h.u, v: h.v }, jump = 0;
+  for (let i = 0; i < 240; i++) { if (i === 60) h.heading = -1.2; applyTo(h, { ...still(), pull: true }); fly(h, calm, dt); jump = Math.max(jump, Math.hypot(h.u - was.u, h.v - was.v)); was = { u: h.u, v: h.v }; }
+  assert.ok(jump < 1.5, `no jump in speed (${jump.toFixed(2)} m/s in a step)`);
+}
 console.log('sim: all checks passed');

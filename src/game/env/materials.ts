@@ -11,7 +11,9 @@ export const loads = new THREE.LoadingManager();
 let busy = false, moved = 0;
 const move = (now: boolean) => { busy = now; moved = performance.now(); };
 loads.onStart = () => move(true);
-loads.onLoad = () => move(false);
+/** What to do when a picture arrives after the terrace was ready. One listener: the game being played. */
+export const late = { arrived: () => {} };
+loads.onLoad = () => { move(false); late.arrived(); };
 for (const step of ['itemStart', 'itemEnd'] as const) { const does = loads[step]; loads[step] = (url) => { moved = performance.now(); does(url); }; }
 /** Waits until everything is here, or until nothing at all has arrived for `patience` ms: one lost picture must not keep the game shut. */
 export async function settled(patience: number) {
@@ -36,9 +38,9 @@ export async function wake(textures: Iterable<THREE.Texture>, alive: () => boole
   return all.every(Boolean);
 }
 /** A picture from public/art. The surface keeps its plain look until (and unless) it loads. */
-export function loadTexture(path: string, apply: (t: THREE.Texture) => void, colour = true) {
+export function loadTexture(path: string, apply: (t: THREE.Texture) => void, colour = true, /** not part of the terrace: nobody waits for it and the town need not be drawn again */ apart = false) {
   const url = `/art/${path}.webp`;
-  loader.load(url, (image) => {
+  (apart ? again : loader).load(url, (image) => {
     const t = new THREE.Texture(image);
     t.flipY = false; t.needsUpdate = true;
     t.addEventListener('dispose', () => { (t.image as ImageBitmap).close(); asleep.set(t, url); });

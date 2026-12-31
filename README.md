@@ -28,6 +28,10 @@ Redis use: one command a second for each terrace, a few for every join, and abou
 players are spread over more than one server instance, each instance also posts all its news as one message, at most 15 times a
 second. A simulated full house (50 people, 5 terraces, 2 instances) used 75 to 100 commands a second. Check your plan's limits.
 
+When Redis stops answering (a fault, or a plan whose commands are used up), each instance flies its terraces from memory after a few seconds
+and looks every five seconds whether Redis is back (`guarded` in `src/server/store.ts`). People stay in and can still join, but players on
+different instances do not see each other, and points and coins earned in that time are lost. The log says when it starts and ends.
+
 Computer neighbours fill a terrace: six for one person, one less for each person who joins, none from seven people on.
 
 `MAX_ONLINE` (default 50) is how many people can play online together. Everybody after that is told the

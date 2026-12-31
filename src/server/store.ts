@@ -10,6 +10,8 @@ export type Wallet = { coins: number; items: string[]; unlocked: number };
 export const FIRST_COINS = 50, FREE_ITEMS = ['gulab', 'gulabi'];
 export interface Store {
   shared: boolean;
+  /** The database does not answer: this instance manages alone for now. */
+  alone?(): boolean;
   members(room: string): Promise<Record<string, string>>;
   /** Also gives up the seat. */
   dropMember(room: string, id: string): Promise<void>;
@@ -64,7 +66,7 @@ const scoreKeys = (terrace: number) =>
 const allBoards = (now = Date.now()) => [null, ...TERRACES.map((t) => t.id)].flatMap((t) =>
   [boardKey('all', t), ...[0, 1, 2].map((d) => boardKey('today', t, now - d * DAY)), ...[0, 7, 14].map((d) => boardKey('week', t, now - d * DAY))]);
 
-function memoryStore(): Store {
+export function memoryStore(): Store {
   const seats = new Map<string, number>(), count = () => { for (const [id, at] of seats) if (Date.now() - at >= STALE) seats.delete(id); return seats.size; };
   const members = new Map<string, Record<string, string>>(), locks = new Map<string, { owner: string; at: number }>();
   const subs = new Map<string, Set<(m: string) => void>>(), checkpoints = new Map<string, { v: string; at: number }>();
@@ -130,7 +132,7 @@ function memoryStore(): Store {
 }
 
 function redisStore(url: string): Store {
-  const redis = new Redis(url, { maxRetriesPerRequest: 3 });
+  const redis = new Redis(url, { maxRetriesPerRequest: 1, commandTimeout: 2500, connectTimeout: 5000 }); // a player waits for these answers: better none than a late one
   const sub = new Redis(url);
   const subs = new Map<string, Set<(m: string) => void>>();
   redis.on('error', (e) => console.error('redis', e.message));
@@ -196,9 +198,13 @@ function redisStore(url: string): Store {
     publish: async (ch, m) => { await redis.publish(ch, m); },
     subscribe: async (ch, fn) => {
       let s = subs.get(ch);
-      if (!s) { subs.set(ch, (s = new Set())); await sub.subscribe(ch); }
+      if (!s) {
+        subs.set(ch, (s = new Set()));
+        const mine = s, listen = (): Promise<void> => sub.subscribe(ch).then(() => {}, async () => { await new Promise((r) => setTimeout(r, 3000)); if (subs.get(ch) === mine) await listen(); });
+        await Promise.race([listen(), new Promise((r) => setTimeout(r, 2500))]); // a silent database keeps nobody out; we go on trying
+      }
       s.add(fn);
-      return () => { s.delete(fn); if (!s.size) { subs.delete(ch); void sub.unsubscribe(ch); } };
+      return () => { s.delete(fn); if (!s.size) { subs.delete(ch); void sub.unsubscribe(ch).catch(() => {}); } };
     },
     setCheckpoint: async (room, v) => { await redis.set(`cp:${room}`, v, 'EX', 30); },
     addScore: async (pid, name, terrace, points) => {
@@ -253,6 +259,33 @@ function redisStore(url: string): Store {
   };
 }
 
+/** What a terrace needs to keep flying. The rest (coins, boards, reports) waits for the database: a wrong answer there would be worse than none. */
+const LIVE = ['members', 'dropMember', 'enter', 'beat', 'seated', 'release', 'publish', 'setCheckpoint', 'claim', 'quiet'] as const;
+const PATIENCE = 2500, PAUSE = 5000;
+/**
+ * A database can stop answering: a network fault, or a plan whose commands are used up. Then every join failed and every terrace
+ * that another instance was flying stood still. With this, after a few seconds of nothing but errors the instance flies its
+ * terraces alone from memory, and looks every few seconds whether the database is back.
+ */
+export function guarded(db: Store, spare: Store): Store {
+  let failing = 0, until = 0, probing = false; // since when only errors came; when to try again
+  const alone = () => until > 0;
+  const good = () => { if (alone()) console.warn('Kite Sky: the database answers again.'); failing = until = 0; };
+  const bad = (e: unknown) => {
+    failing ||= Date.now();
+    if (Date.now() - failing < PATIENCE) return;
+    if (!alone()) console.error('Kite Sky: the database does not answer, terraces fly from memory.', (e as Error)?.message);
+    until = Date.now() + PAUSE;
+  };
+  const wrapped = Object.fromEntries(LIVE.map((k) => [k, async (...a: unknown[]) => {
+    const call = (s: Store) => (s[k] as (...x: unknown[]) => Promise<unknown>)(...a), down = alone();
+    if (down && (Date.now() < until || probing)) return call(spare);
+    probing = down; // one call finds out for everybody
+    try { const answer = await call(db); good(); return answer; } catch (e) { bad(e); if (alone()) return call(spare); throw e; } finally { if (down) probing = false; }
+  }])) as unknown as Store;
+  return { ...db, ...wrapped, alone };
+}
+
 /** Vercel names these after the store and its prefix (KV_URL, STORAGE_REDIS_URL ...), so go by what they hold. */
 export function redisAddress(env: Record<string, string | undefined>) {
   const direct = env.REDIS_URL || env.KV_URL || Object.keys(env).sort().map((k) => env[k]).find((v) => /^rediss?:\/\//.test(v ?? ''));
@@ -266,5 +299,5 @@ const g = globalThis as { __manjha?: { store: Store; instance: string } };
 export function shared() {
   const url = redisAddress(process.env);
   if (!url && !g.__manjha) console.warn('Kite Sky: REDIS_URL or KV_URL is not set. Scores and coins are NOT saved, and players on different server instances cannot meet.');
-  return (g.__manjha ??= { store: url ? redisStore(url) : memoryStore(), instance: randomUUID().slice(0, 8) });
+  return (g.__manjha ??= { store: url ? guarded(redisStore(url), memoryStore()) : memoryStore(), instance: randomUUID().slice(0, 8) });
 }

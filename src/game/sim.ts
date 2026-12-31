@@ -9,6 +9,7 @@ export type Flyer = {
   id: string; name: string; bot: boolean; skill: number; x: number; y: number; z: number;
   kiteId: string; manjhaId: string; design: Design;
   az: number; el: number; len: number; heading: number; spin: number; vel: number;
+  /** how fast the nose is turning, radians a second */ turn: number; /** how fast the kite really moves, m/s: sideways and up */ u: number; v: number;
   power: number; sinceTug: number; pull: boolean; dheel: boolean; tension: number; slide: number; health: number; down: number;
   score: number; cuts: number; loots: number; lost: number; contact: boolean; grace: number;
   /** whose line ours is hooked on, and for how long */
@@ -88,14 +89,14 @@ function launch(w: World, f: Flyer) {
   f.el = 0.3; f.len = 1.5; f.rise = 45 + w.rand() * 12; // it leaves from the hand and climbs
   f.heading = 0; f.risk = '';
   f.spin = w.rand() < 0.5 ? -1 : 1;
-  f.vel = 0; f.power = 0; f.sinceTug = 9; f.health = 100; f.down = 0; f.contact = false; f.foe = ''; f.held = 0; f.grace = 2.5; f.dheel = false; f.pull = false; f.tension = 0.3; f.slide = 0;
+  f.vel = 0; f.turn = 0; f.u = 0; f.v = 0; f.power = 0; f.sinceTug = 9; f.health = 100; f.down = 0; f.contact = false; f.foe = ''; f.held = 0; f.grace = 2.5; f.dheel = false; f.pull = false; f.tension = 0.3; f.slide = 0;
 }
 
 export function addFlyer(w: World, id: string, p: Profile, bot = false, skill = 0.5): Flyer {
   const f: Flyer = {
     id, name: p.name, bot, skill, ...freeSpot(w, bot),
     kiteId: p.kiteId, manjhaId: p.manjhaId, design: p.design ?? kiteById(p.kiteId).design,
-    az: 0, el: 0, len: 0, heading: 0, spin: 1, vel: 0, power: 0, sinceTug: 9, pull: false, dheel: false, tension: 0.3, slide: 0, health: 100, down: 0,
+    az: 0, el: 0, len: 0, heading: 0, spin: 1, vel: 0, turn: 0, u: 0, v: 0, power: 0, sinceTug: 9, pull: false, dheel: false, tension: 0.3, slide: 0, health: 100, down: 0,
     score: 0, cuts: 0, loots: 0, lost: 0, contact: false, foe: '', held: 0, grace: 0, think: 0, wait: 0, target: '', budget: 3, ack: 0, rise: 0, risk: '',
     nerve: 0.5, style: 0.5, grudge: '', beat: 0, hands: 'still', rx: 0, ry: 0,
   };
@@ -177,7 +178,7 @@ export function fly(f: Flyer, ground: Wind, dt: number) {
     const up = f.len / f.rise;
     f.heading = Math.sin(f.len * 0.28) * 0.45 * up;
     f.el = 0.3 + 0.36 * Math.sqrt(up); f.az += Math.sin(f.heading) * 0.12 * dt;
-    f.vel = 5; f.tension += (0.4 - f.tension) * Math.min(1, dt * 6); f.slide = 0;
+    f.vel = 5; f.turn = 0; f.u = 0; f.v = 2; f.tension += (0.4 - f.tension) * Math.min(1, dt * 6); f.slide = 0;
     if (f.len >= f.rise) f.rise = 0;
     return;
   }
@@ -189,7 +190,12 @@ export function fly(f: Flyer, ground: Wind, dt: number) {
     if (f.len > MIN_LEN) { f.len = Math.max(MIN_LEN, f.len - 2.2 * winding(f) * dt); f.slide = Math.max(f.slide, 4.5); }
   }
   // A loose line lets the kite turn; a tight one keeps it straight.
-  if (f.sinceTug > 0.3 && !f.pull) f.heading += f.spin * kite.spin * (0.5 + 0.28 * wind.s) * (f.dheel ? 0.35 : 1) * dt;
+  // Let go, the nose falls to the side it leans to, slowly at first; a pull stops the turn almost at once. Bigger kites are lazier.
+  const free = f.sinceTug > 0.3 && !f.pull, lean = Math.sin(f.heading);
+  if (free && Math.abs(f.turn) < 0.12 && Math.abs(lean) > 0.2) f.spin = Math.sign(lean);
+  const spin = free ? f.spin * kite.spin * (0.5 + 0.28 * wind.s) * (f.dheel ? 0.35 : 1) : 0;
+  f.turn += (spin - f.turn) * (1 - Math.exp((-dt * (free ? 4.5 : 16)) / kite.size));
+  f.heading += f.turn * dt;
   f.vel *= Math.exp(-dt * 2.6);
   const lift = 0.62 + 0.14 * wind.s * kite.lift; // the angle this wind can hold the kite at
   let du = Math.sin(f.heading) * f.vel + wind.x * 1.8;
@@ -210,8 +216,15 @@ export function fly(f: Flyer, ground: Wind, dt: number) {
   if (f.contact) { du *= 0.15; dv *= 0.35; } // crossed lines catch on each other
   const pullOf = (1 - 0.6 * over) * 0.2 * wind.s * wind.s * kite.size * kite.size + 0.55 * f.power + f.vel * 0.008;
   f.tension += ((f.dheel ? pullOf * 0.35 : pullOf) - f.tension) * Math.min(1, dt * 9);
-  f.az += (du / (far * Math.max(0.3, Math.cos(f.el)))) * dt;
-  f.el = clamp(f.el + (dv / far) * dt, 0.16, 1.2);
+  // Paper is light but the air it drags along is not: the kite swings into a new course, it does not jump into it.
+  const grip = 1 - Math.exp((-dt * 7) / kite.weight);
+  f.u += (du - f.u) * grip; f.v += (dv - f.v) * grip;
+  const across = (f.u / (far * Math.max(0.3, Math.cos(f.el)))) * dt;
+  f.az += across;
+  f.heading += across * Math.sin(f.el); // the sky is a dome: who flies straight on across it is seen to climb, level off and come down
+  const el = f.el + (f.v / far) * dt;
+  f.el = clamp(el, 0.16, 1.2);
+  if (f.el !== el) f.v = 0;
 }
 
 /** Two lines cross when they are seen to cross, from (between) the eyes of the people who fly them. This works in every direction round the eye. */
@@ -360,7 +373,7 @@ export function step(w: World, dt: number) {
       let hit = meet(a, b);
       if (!hit && a.contact && b.contact && a.foe === b.id && b.foe === a.id) {
         // Coated lines hook on each other: once a pench starts they stay crossed until one of them parts.
-        for (const f of [a, b]) Object.assign(f, was.get(f));
+        for (const f of [a, b]) Object.assign(f, was.get(f), { u: 0, v: 0 });
         hit = meet(a, b);
       }
       if (!hit) continue;
@@ -429,7 +442,7 @@ export function drainEvents(w: World): Ev[] {
 export type KiteView = {
   id: string; name: string; bot: boolean; hx: number; hy: number; hz: number; x: number; y: number; z: number; heading: number;
   kiteId: string; manjhaId: string; design: Design; health: number; down: boolean; len: number; contact: boolean; /** seconds in the pench */ held: number;
-  score: number; cuts: number; loots: number; lost: number; dheel: boolean; pull: boolean; power: number; tension: number; slide: number; el: number; az: number; vel: number; spin: number; ack: number; foe: string; rise: number; risk: string;
+  score: number; cuts: number; loots: number; lost: number; dheel: boolean; pull: boolean; power: number; tension: number; slide: number; el: number; az: number; vel: number; spin: number; ack: number; foe: string; rise: number; risk: string; turn: number; u: number; v: number;
 };
 export type View = { t: number; wind: Wind; flag: Wind; flyers: KiteView[]; loose: { id: number; x: number; y: number; z: number; t: number; out: number; design: Design }[]; contacts: Contact[] };
 
@@ -445,7 +458,7 @@ export function view(w: World): View {
       return {
         id: f.id, name: f.name, bot: f.bot, hx: f.x, hy: f.y, hz: f.z, x: r(p.x), y: r(p.y), z: r(p.z), heading: r(f.heading),
         kiteId: f.kiteId, manjhaId: f.manjhaId, design: f.design, health: Math.round(f.health), down: f.down > 0,
-        len: r(f.len), contact: f.contact, held: r(f.held), score: f.score, cuts: f.cuts, loots: f.loots, lost: f.lost, dheel: f.dheel, pull: f.pull, power: r(f.power), tension: r(f.tension), slide: r(f.slide), el: r3(f.el), az: r3(f.az), vel: r(f.vel), spin: f.spin, ack: f.ack, foe: f.foe, rise: r(f.rise), risk: f.risk,
+        len: r(f.len), contact: f.contact, held: r(f.held), score: f.score, cuts: f.cuts, loots: f.loots, lost: f.lost, dheel: f.dheel, pull: f.pull, power: r(f.power), tension: r(f.tension), slide: r(f.slide), el: r3(f.el), az: r3(f.az), vel: r(f.vel), spin: f.spin, ack: f.ack, foe: f.foe, rise: r(f.rise), risk: f.risk, turn: r(f.turn), u: r(f.u), v: r(f.v),
       };
     }),
     loose: w.loose.map((k) => ({ id: k.id, x: r(k.x), y: r(k.y), z: r(k.z), t: r(k.t), out: r(k.out ?? 0), design: k.design })),
