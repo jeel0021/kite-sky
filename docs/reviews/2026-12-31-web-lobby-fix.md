@@ -6,7 +6,7 @@
 | | |
 |---|---|
 | Release | Web and server update. The Android package does not change |
-| Commit | `5e40af8` on `fix/lobby-crash-and-kite-flight`, with `main` at `f2ce377` merged in |
+| Commit | `c4bcf97` on `fix/lobby-crash-and-kite-flight`, with `main` at `f2ce377` merged in |
 | Origin | https://kite-sky-rho.vercel.app, which the Android app `com.multicodegenius.kitesky` also opens (source: version 1.1, code 2) |
 | Deployed revision now | UNKNOWN: needs the Vercel dashboard |
 | Action | Merge to `main` and deploy to production. Whether a push to `main` deploys by itself is UNKNOWN; assume it does |
@@ -17,6 +17,7 @@
 
 - The loading screen no longer closes over a running game when somebody joins with a new kite.
 - Kites have weight and hang from a bridle. A full turn takes about 1.8 s, 3.1 s on dheel.
+- A kite low over the roofs climbs back in 3 to 7 s (was 12 to 27), pulls move it further, and the view follows it a little later.
 - The line has real slack: loose on dheel, taken in by a pull. Lines hook on only when they are close in the air (from `main`).
 - When Redis does not answer, terraces go on from memory. Points and coins earned meanwhile are lost.
 - No new data is collected, and no permission, SDK, payment, text or picture is added.
@@ -40,7 +41,7 @@
 
 ## Tests on this commit
 
-`tsc`, simulation, memes, online (memory), online (Redis), outage, a real Redis stopped and restarted, and `next build`: all pass. The last change after the test run was how strongly the drawn line bends (`src/game/scene.ts`); types, build and the browser check were repeated after it.
+`tsc`, simulation, memes, online (memory), online (Redis), outage, a real Redis stopped and restarted, and `next build`: all pass. The browser check was made at 844x376 and 1688x752.
 
 ## Deploying
 
