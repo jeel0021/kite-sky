@@ -1,10 +1,11 @@
 // Where the sky comes from: a simulation in this tab, or the online terrace.
 import { TERRACES, type Terrace } from './data';
 import { addBot, addFlyer, applyInput, applyTo, createWorld, drainEvents, fly, kitePos, step, view, type Ev, type Flyer, type Input, type KiteView, type Profile, type View, type World } from './sim';
+import type { VoiceTicket } from './voice';
 import { unpacker } from './wire';
 
-/** What reaches us from other people besides kites: a soundboard button, or a place in today's top three. */
-export type Note = { type: 'taunt'; id: string; n: number } | { type: 'rank'; id: string; rank: number };
+/** What reaches us from other people besides kites: a soundboard button, a place in today's top three, or the answer about voice. */
+export type Note = { type: 'taunt'; id: string; n: number } | { type: 'rank'; id: string; rank: number } | /** the way into the voice room, or why there is none */ ({ type: 'voice'; off?: string } & Partial<VoiceTicket>);
 export type Session = {
   id: string;
   status: 'connecting' | 'live' | 'offline' | /** no place free; we keep asking */ 'full' | /** the server does not answer; we keep trying */ 'down';
@@ -16,6 +17,10 @@ export type Session = {
   update(dt: number): (Ev | Note)[];
   /** Press a soundboard button. Only online. */
   taunt?(n: number): void;
+  /** This server has voice chat. */
+  canTalk?: boolean;
+  /** Ask to join the voice room, or say that we left it. */
+  voice?(on: boolean): void;
   close(): void;
 };
 
@@ -86,7 +91,7 @@ export function onlineSession(terrace: number, profile: Profile, secret: string)
   const tab = Math.random().toString(36).slice(2, 10);
   let ws: WebSocket, closed = false, full = false, fails = 0, delay = 500, events: (Ev | Note)[] = [];
   let retry: ReturnType<typeof setTimeout>, renew: ReturnType<typeof setTimeout>, heard = 0, shown = false; // `shown`: this connection has brought a picture
-  let shots: View[] = [], clock = 0, lag = LAG, unrest = 0, came = 0; // `clock` is our estimate of the server's time
+  let shots: View[] = [], clock = 0, lag = LAG, unrest = 0, came = 0, talks = false; // `clock` is our estimate of the server's time
   const mine = new Prediction();
   const s: Session = {
     id: '', status: 'connecting', view: null,
@@ -95,6 +100,7 @@ export function onlineSession(terrace: number, profile: Profile, secret: string)
       ws.send(JSON.stringify({ type: 'input', ...mine.send(input) }));
     },
     taunt(n) { if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'taunt', n })); },
+    voice(on) { talks = on; if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'voice', on })); },
     update(dt) {
       const last = shots.at(-1);
       if (last) {
@@ -139,7 +145,8 @@ export function onlineSession(terrace: number, profile: Profile, secret: string)
     next.onmessage = (e) => {
       const m = JSON.parse(e.data);
       if (next === ws || m.type === 'state') heard = Date.now();
-      if (m.type === 'welcome') s.id = m.id;
+      if (m.type === 'welcome') { s.id = m.id; s.canTalk = m.voice === true; if (talks) next.send('{"type":"voice"}'); } // perhaps we are in another sky now
+      if (m.type === 'voice') events.push(m);
       if ((m.type === 'taunt' || m.type === 'rank') && next === ws) events.push(m);
       if (m.type === 'full') full = true; // the server closes the line after this
       if (m.type !== 'state') return;

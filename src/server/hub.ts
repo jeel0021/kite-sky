@@ -8,6 +8,7 @@ import { TAUNTS, TAUNT_PAUSE } from '../game/memes';
 import { packer } from '../game/wire';
 import { nameFor } from './names';
 import { STALE, type Store } from './store';
+import { livekit, type Voice } from './voice';
 
 export const MAX_PLAYERS = 10;
 /** Everybody online together, over all terraces. The default suits the free plans of Vercel and Redis; see the README. */
@@ -18,7 +19,7 @@ const TICK = 30;
 
 /** `since` tells an old socket from the one that replaced it, also when they are on different instances. */
 type Member = { profile: Profile; pid: string; inst: string; seen: number; since: number; /** last use of the soundboard */ said?: number };
-type Client = { id: string; member: Member; heard: number };
+type Client = { id: string; member: Member; heard: number; /** in the voice room */ voice?: boolean; /** last asked for a voice ticket */ asked?: number };
 type Room = {
   key: string; terrace: number; clients: Map<WebSocket, Client>; world?: World; remote: boolean;
   timer?: NodeJS.Timeout; closed: boolean; busy: boolean; pass: number; /** neighbours say nothing before this time */ hush: number;
@@ -35,7 +36,7 @@ export async function climb(store: Store, pid: string, name: string, terrace: nu
   return rank < before.rank && rank <= 3 && of > 1 ? rank : 0;
 }
 
-export function createHub(store: Store, instance: string, max = MAX_ONLINE) {
+export function createHub(store: Store, instance: string, max = MAX_ONLINE, voice: Voice = livekit) {
   const rooms = new Map<string, Promise<Room>>(), ready = new Map<string, Room>(), closing = new Map<string, Promise<void>>();
 
   // Instances talk through one channel. Whatever an instance has to say, for all its rooms, goes out as one message at most 15 times
@@ -93,6 +94,23 @@ export function createHub(store: Store, instance: string, max = MAX_ONLINE) {
     said.set(c.member.pid, t); c.member.said = t;
     if (said.size > 5000) said.clear();
     announce(room, { type: 'taunt', id: c.id, n });
+  }
+
+  /** A ticket for the voice room of this very terrace. Whoever lost a name after reports does not get one. */
+  async function letTalk(room: Room, c: Client, ws: WebSocket) {
+    const t = Date.now();
+    if (!voice.ready() || t - (c.asked ?? 0) < 1500) return;
+    c.asked = t;
+    if (await store.quiet(c.member.pid)) { ws.send('{"type":"voice","off":"quiet"}'); return; }
+    const ticket = await voice.ticket(room.key, c.id);
+    if (room.clients.get(ws) !== c) return; // gone in the meantime
+    c.voice = true;
+    ws.send(JSON.stringify({ type: 'voice', ...ticket }));
+  }
+  const endTalk = (key: string, id: string) => voice.remove(key, id).catch((e) => { if (e?.status !== 404 && e?.code !== 'not_found') console.error(e); }); // most have left by themselves
+  /** Reports count for people who are talking already, too. */
+  async function checkTalk(room: Room) {
+    for (const [ws, c] of room.clients) if (c.voice && (await store.quiet(c.member.pid))) { c.voice = false; ws.send('{"type":"voice","off":"quiet"}'); void endTalk(room.key, c.id); }
   }
 
   /** Make the world's flyers match the room's members, then top up with computer neighbours. */
@@ -159,6 +177,7 @@ export function createHub(store: Store, instance: string, max = MAX_ONLINE) {
       }
       const { lead, members, saved } = await store.beat(room.key, instance, keep, store.shared && room.world ? JSON.stringify(saveWorld(room.world)) : null);
       if (room.closed) return;
+      if (room.pass % 15 === 0) void checkTalk(room).catch(console.error);
       if (lead) {
         room.world ??= saved ? loadWorld(TERRACES[room.terrace], JSON.parse(saved)) : createWorld(TERRACES[room.terrace], Math.floor(Math.random() * 1e9));
         sync(room, members);
@@ -251,11 +270,13 @@ export function createHub(store: Store, instance: string, max = MAX_ONLINE) {
             room = r;
             client = { id, member, heard: Date.now() };
             r.clients.set(ws, client);
-            ws.send(JSON.stringify({ type: 'welcome', id, terrace }));
+            ws.send(JSON.stringify({ type: 'welcome', id, terrace, voice: voice.ready() }));
             await housekeeping(r);
           })().catch((e) => { console.error(e); ws.close(1011); });
         } else if (m?.type === 'taunt' && room && client) {
           taunt(room, client, m.n);
+        } else if (m?.type === 'voice' && room && client) {
+          if (m.on === false) client.voice = false; else void letTalk(room, client, ws).catch(console.error);
         } else if (m?.type === 'input' && room && client) {
           const input: Input = { tugs: Number(m.tugs) || 0, pull: m.pull === true, dheel: m.dheel === true, land: m.land === true, reel: Number(m.reel) || 0, seq: Number.isInteger(m.seq) ? m.seq : undefined };
           if (room.world) applyInput(room.world, client.id, input);
@@ -270,6 +291,8 @@ export function createHub(store: Store, instance: string, max = MAX_ONLINE) {
         const r = room, c = client;
         if (!r || !c) return;
         r.clients.delete(ws);
+        // Nobody stays to listen without being seen. A line that only broke, or was renewed, has time to come back.
+        if (c.voice) setTimeout(() => void store.members(r.key).then((all) => { if (!all[c.id]) return endTalk(r.key, c.id); }).catch(console.error), left ? 500 : STALE + 1000);
         void (async () => {
           // Only a player who says goodbye loses the kite at once. A broken connection has STALE ms to come back.
           const kept = left && (await store.members(r.key))[c.id];

@@ -25,21 +25,21 @@
 - The kinna can break after long, very hard pulling, with a warning first. The kite is lost and nobody gets points for the break.
 - A caught kite runs down the line to the hand that caught it.
 - When Redis does not answer, terraces go on from memory. Points and coins earned meanwhile are lost.
-- No new data is collected, and no permission, SDK, payment or picture is added. Nine short game texts are new, in English, Hindi and Gujarati; the Hindi and Gujarati were not checked by a native speaker.
+- Voice chat on online terraces, carried by LiveKit: off by default, hold to talk, after a notice. **New: microphone permission, a voice SDK (`livekit-client`), and audio leaving the device.** No payment or picture is added. Nineteen game texts are new, in English, Hindi and Gujarati; the Hindi and Gujarati were not checked by a native speaker.
 
 ## Checks
 
 | Check | Status | Evidence | Gap and how to close it |
 |---|---|---|---|
 | Identity and rights | PASS for this change; UNKNOWN overall | No file under `public/` changed. Sources are listed in `public/art/CREDITS.md` and `docs/audio-credits.md` | Developer identity and the name were not verified. Owner confirms in Play Console |
-| Privacy and identifiers | PASS for this change; UNKNOWN for hosting | New network fields are flight numbers only (`src/game/wire.ts`: turn, u, v, slack, quirk, strain). Outage memory is dropped on recovery (`guarded` in `src/server/store.ts`, tested) | Vercel log and Redis backup retention not seen. If an instance stays in an outage, a name can stay in memory longer than the minute stated on /privacy |
+| Privacy and identifiers | UNKNOWN | New network fields are flight numbers only (`src/game/wire.ts`: turn, u, v, slack, quirk, strain). Outage memory is dropped on recovery (`guarded` in `src/server/store.ts`, tested) | Vercel log and Redis backup retention not seen. If an instance stays in an outage, a name can stay in memory longer than the minute stated on /privacy |
 | Player data | PASS in code | Names, scores and coins still use Redis only when it answers. "Delete my data" fails visibly during an outage and does not pretend to succeed | Deployed revision not compared |
-| Public disclosures | PASS for the pages; UNKNOWN for the form | /privacy answers 200 and describes deletion and contact. No analytics or ad SDK in `package.json` or `android/app/build.gradle` | Compare the Data safety form with /privacy in Play Console |
-| Social features | PASS in code | Rules must be accepted before online play (`src/ui/App.tsx:177`). Hide and report in play (`src/ui/Game.tsx:320`). Kite text is switched off after reports. Unchanged here | Google asks for reporting of content and users: confirm that reporting a name is accepted as covering kite text. Who answers reports is not documented |
-| Age | UNKNOWN | — | Target audience and content rating are only visible in Play Console |
+| Public disclosures | UNKNOWN: the Data safety form must now declare voice audio. /privacy describes voice in this commit | /privacy answers 200 and describes deletion and contact. No analytics or ad SDK in `package.json` or `android/app/build.gradle` | Compare the Data safety form with /privacy in Play Console |
+| Social features | UNKNOWN: live voice between strangers is new. Hide stops a voice, three reports end voice for a year, nobody monitors it live. Check the user-generated content policy and content rating | Rules must be accepted before online play (`src/ui/App.tsx:177`). Hide and report in play (`src/ui/Game.tsx:320`). Kite text is switched off after reports. Unchanged here | Google asks for reporting of content and users: confirm that reporting a name is accepted as covering kite text. Who answers reports is not documented |
+| Age | UNKNOWN | The voice notice asks players under 18 to ask a parent; there is no age check | Target audience and content rating are only visible in Play Console |
 | Monetization | PASS | Coins are earned only; no checkout in the code | — |
 | Reliability | UNKNOWN | Production build in desktop Chrome: ten players online for 38 s, no return to the loading screen, worst frame 17.7 ms. Viewed at desktop and phone-landscape size | Real Android phone and iPhone, portrait, interruption and resume, Android app: all untested |
-| Online play | PASS locally; UNKNOWN in production | Two-instance tests pass with memory and Redis, including 24 people joining at once, full terraces, reconnect and takeover. Redis killed and restarted in the middle of a game | Preview deployment with several real phones. Check Redis command use against the plan |
+| Online play | PASS locally; UNKNOWN in production | Voice: two browsers with fake microphones through the real LiveKit project; sound arrives only while the button is held, and none from a hidden player. Two-instance tests pass with memory and Redis, including 24 people joining at once, full terraces, reconnect and takeover. Redis killed and restarted in the middle of a game | Preview deployment with several real phones. Check Redis command use against the plan |
 | Store listing | UNKNOWN | — | Compare with Play Console |
 | Android target | PASS in source | `targetSdk 36`; Google requires 36 for updates since 31 August 2026 | The build in the store was not inspected |
 | App link | PASS for the file; UNKNOWN for the key | Live assetlinks.json answers 200, no redirect, same as the repository | It lists one certificate. Check that it is the Play app-signing key |
@@ -68,6 +68,7 @@ SDK requirements, the TWA guides, other stores and Apple were not reviewed: noth
 
 ## To unblock
 
+0. Voice: LiveKit keys in Vercel, LiveKit's data terms and retention, the Data safety form, content rating and child-safety rules, and a test on real phones and in the Android app (microphone permission).
 1. Push the branch and open its Vercel preview.
 2. On a real Android phone and an iPhone: join one terrace with three or more people using different kites, play five minutes, lock and unlock the phone, lose and regain the connection, turn to portrait.
 3. In Play Console: Data safety, target audience, content rating, listing, app-signing certificate, notices.

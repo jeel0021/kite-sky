@@ -217,6 +217,41 @@ for (let n = 1; n <= MAX_PLAYERS; n++) assert.ok(botsFor(n) <= botsFor(n - 1) &&
   await C.stop(); await D.stop();
 }
 
+// Voice: a ticket only for somebody who is on the terrace, for that terrace and the microphone alone; none after reports; and out when they leave.
+{
+  const { livekit } = await import('../src/server/voice');
+  const real = { ...process.env };
+  for (const k of ['LIVEKIT_URL', 'LIVEKIT_API_KEY', 'LIVEKIT_API_SECRET']) delete process.env[k];
+  assert.equal(livekit.ready(), false, 'no keys, no voice');
+  Object.assign(process.env, { LIVEKIT_URL: 'wss://voice.test', LIVEKIT_API_KEY: 'key', LIVEKIT_API_SECRET: 'a-secret-only-for-this-test-0123456789' });
+  const { token, room } = await livekit.ticket('v5-1-0', 'abcd1234'), claims = JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString());
+  assert.deepEqual([claims.sub, claims.video.room, claims.video.canPublishSources, claims.video.canPublishData, claims.video.roomAdmin], ['abcd1234', room, ['microphone'], false, undefined]);
+  assert.ok(claims.exp - Date.now() / 1000 < 601 && !claims.name && !claims.metadata, 'short-lived, and no player name');
+  process.env = real;
+
+  const removed: string[] = [], hub = createHub(store, 'V', undefined, { ready: () => true, ticket: async (key, id) => ({ url: 'u', token: id, room: key }), remove: async (key, id) => { removed.push(id); } });
+  const server = createServer(), wss = new WebSocketServer({ server }); wss.on('connection', (ws) => hub.connect(ws));
+  await new Promise<void>((r) => server.listen(0, r));
+  const url = `ws://localhost:${(server.address() as { port: number }).port}`;
+  const visit = async (name: string) => {
+    const got: any[] = [], ws = new WebSocket(url); ws.on('message', (d) => { const m = JSON.parse(String(d)); if (m.type === 'voice' || m.type === 'welcome') got.push(m); });
+    await new Promise((r) => ws.on('open', r)); ws.send('{"type":"voice"}'); await wait(150); assert.equal(got.length, 0, 'nothing before joining');
+    ws.send(JSON.stringify({ type: 'join', terrace: 9, name, secret: `voice-${name}`, tab: 't' })); while (!got.length) await wait(20);
+    ws.send('{"type":"voice"}'); ws.send('{"type":"voice"}'); await wait(400);
+    return { ws, got };
+  };
+  const good = await visit('Bolta'); assert.equal(good.got[0].voice, true);
+  assert.deepEqual(good.got.slice(1).map((m) => m.token), [good.got[0].id], 'one ticket, though asked twice');
+  const pid = createHash('sha256').update('voice-Bolta').digest('hex').slice(0, 16), quiet = store.quiet;
+  store.quiet = async (p) => p === pid || quiet(p);
+  good.ws.send('{"type":"voice"}'); await wait(1600); good.ws.send('{"type":"voice"}'); await wait(300);
+  assert.equal(good.got.at(-1).off, 'quiet', 'no voice after reports');
+  store.quiet = quiet;
+  good.ws.send('{"type":"bye"}'); good.ws.close(); await wait(1100);
+  assert.deepEqual(removed, [good.got[0].id], 'who leaves the terrace leaves the voice room');
+  await hub.close(); wss.clients.forEach((c) => c.terminate()); server.close();
+}
+
 clearInterval(keepAlive);
 sockets.forEach((s) => s.close());
 await wait(500);

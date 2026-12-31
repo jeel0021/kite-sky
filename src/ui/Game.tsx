@@ -5,6 +5,7 @@ import { loadMemes, meme, penchDrums, play, quiet, setAir, setEar, setTheme } fr
 import { RULES, TAUNT_PAUSE, linesOf, type Moment } from '@/game/memes';
 import { designOf } from '@/game/save';
 import { feel, FIRM, SOFT } from './feel';
+import { createVoice, type VoiceState } from '@/game/voice';
 import { hide, report, update, useSave } from './state';
 import { Scene } from '@/game/scene';
 import { localSession, onlineSession, type Session } from '@/game/session';
@@ -14,9 +15,11 @@ import { goFull, useBars } from './screen';
 import { encodeChallenge, type Mode, type T } from './App';
 
 export type Result = { score: number; cuts: number; loots: number; won: boolean; stars: number };
-type Hud = { me?: KiteView; foe?: KiteView; /** the best on this terrace, and always us */ top: (KiteView & { place: number })[]; /** what flies where round us: across and ahead, 1 is far */ dots: { x: number; y: number; c: string; kind: 'kite' | 'foe' | 'loose' }[]; people: KiteView[]; status: Session['status']; left: number; ready: boolean; wind: Wind };
+type Hud = { me?: KiteView; foe?: KiteView; /** the best on this terrace, and always us */ top: (KiteView & { place: number })[]; /** what flies where round us: across and ahead, 1 is far */ dots: { x: number; y: number; c: string; kind: 'kite' | 'foe' | 'loose' }[]; people: KiteView[]; status: Session['status']; canTalk?: boolean; left: number; ready: boolean; wind: Wind };
 const LIVES = 4, CHALLENGE_TIME = 90;
 const LESSONS: Key[] = ['tutTap', 'tutDheel', 'tutSteer', 'tutCross', 'tutLoot'];
+
+const Mic = () => <svg viewBox="0 0 24 24" aria-hidden><path d="M12 3a3 3 0 0 0-3 3v5a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3ZM5 11a7 7 0 0 0 14 0M12 18v3" /></svg>;
 
 export default function Game({ mode, t, onFinish, onExit, onAgain, onAlone, onNext }: {
   mode: Mode; t: T; onFinish(r: Result): void; onExit(): void; onAgain(): void; onAlone(): void; onNext?: () => void;
@@ -31,6 +34,10 @@ export default function Game({ mode, t, onFinish, onExit, onAgain, onAlone, onNe
   const [said, setSaid] = useState<{ text: string; id: number } | null>(null); // what a neighbour just shouted
   const [board, setBoard] = useState(false), [resting, setResting] = useState(false);
   const taunt = useRef<(n: number) => void>(() => {});
+  // Voice chat. The button is there only when the server offers it.
+  const [voice, setVoice] = useState<VoiceState>('off'), [asking, setAsking] = useState(false), [live, setLive] = useState(false), [talkers, setTalkers] = useState<string[]>([]);
+  const line = useRef<ReturnType<typeof createVoice>>(undefined), callIn = useRef<(on: boolean) => void>(() => {});
+  const talk = useCallback((on: boolean) => { if (on) feel(SOFT); line.current?.talk(on); }, []);
   const [lesson, setLesson] = useState(0);
   const [result, setResult] = useState<Result | null>(null);
   const [copied, setCopied] = useState(false);
@@ -124,9 +131,15 @@ export default function Game({ mode, t, onFinish, onExit, onAgain, onAlone, onNe
         if (!me.quirk && landing && me.rise >= 0) { setToast({ id: now, big: true, text: t('fixed') }); play.step(); }
         crooked = !!me.quirk; landing = me.rise < 0;
       }
+      if (mode.kind === 'online') line.current?.hear(people.filter((f) => !hidden.includes(f.name)).map((f) => f.id));
       const { at: ear, to: facing } = scene.ear();
       setEar(ear, facing);
       for (const e of events) {
+        if (e.type === 'voice') {
+          if (e.token && e.url && e.room) void line.current?.join({ url: e.url, token: e.token, room: e.room });
+          else { session.voice?.(false); line.current?.leave(); setToast({ id: now, big: false, text: t('voiceQuiet') }); }
+          continue;
+        }
         if (e.type === 'taunt') {
           const who = v.flyers.find((f) => f.id === e.id);
           if (!who || e.id === session.id || people.some((f) => f.id === e.id && hidden.includes(f.name))) continue;
@@ -223,7 +236,7 @@ export default function Game({ mode, t, onFinish, onExit, onAgain, onAlone, onNe
         if (own && own.place > 5) top[4] = own;
         const dot = (p: { x: number; z: number }) => { const x = p.x - (me?.hx ?? 0), z = p.z - (me?.hz ?? 0), a = Math.atan2(x, -z) - scene.yaw, d = Math.min(1, Math.hypot(x, z) / 100); return { x: Math.sin(a) * d, y: -Math.cos(a) * d }; };
         const dots: Hud['dots'] = [...v.flyers.filter((f) => f.id !== session.id && !f.down).map((f) => ({ ...dot(f), c: f.design.a, kind: (me?.contact && f.id === me.foe) || f.id === me?.risk ? 'foe' as const : 'kite' as const })), ...v.loose.map((l) => ({ ...dot(l), c: '#fbbf24', kind: 'loose' as const }))];
-        setHud({ me, foe: me?.contact ? v.flyers.find((f) => f.id === me.foe) : undefined, top, dots, people, status: session.status, left, ready: true, wind: v.wind });
+        setHud({ me, foe: me?.contact ? v.flyers.find((f) => f.id === me.foe) : undefined, top, dots, people, status: session.status, canTalk: !!session.canTalk, left, ready: true, wind: v.wind });
       }
     };
     // Nothing moves until everything is ready: the first picture the player sees is already smooth.
@@ -240,12 +253,20 @@ export default function Game({ mode, t, onFinish, onExit, onAgain, onAlone, onNe
         session.taunt?.(n);
         setSaid({ id: performance.now(), text: cue?.caption ?? linesOf('taunt', s.lang)[n]?.[s.lang] ?? '' });
       };
+      if (mode.kind === 'online') {
+        const say = (k: Key) => setToast({ id: performance.now(), big: false, text: props.current.t(k) });
+        line.current = createVoice({
+          state: (s) => { setVoice(s); if (s === 'on') say('voiceHold'); }, talkers: setTalkers, live: setLive,
+          trouble: (what) => { if (what === 'lost') session.voice?.(false); say(what === 'lost' ? 'voiceLost' : 'voiceDenied'); },
+        });
+        callIn.current = (on) => { if (on) setVoice('joining'); else line.current?.leave(); session.voice?.(on); };
+      }
       last = performance.now();
       frame = requestAnimationFrame(loop);
       playing = true; setLoading(null);
       void loadMemes(props.current.save.lang); // only now: the game itself never waits for a joke
     })().catch((e) => { console.error(e); if (!gone) setNoGl(true); });
-    return () => { gone = true; cancelAnimationFrame(frame); room.disconnect(); clearTimeout(hold.current); quiet(); session?.close(); scene.dispose(); };
+    return () => { gone = true; cancelAnimationFrame(frame); room.disconnect(); clearTimeout(hold.current); quiet(); line.current?.leave(); line.current = undefined; session?.close(); scene.dispose(); };
   }, [mode, terrace, school]);
 
   useEffect(() => {
@@ -253,14 +274,15 @@ export default function Game({ mode, t, onFinish, onExit, onAgain, onAlone, onNe
       if ((e.target as HTMLElement).tagName === 'INPUT') return;
       if (['Space', 'KeyW', 'KeyS', 'ArrowUp'].includes(e.code)) { e.preventDefault(); if (!e.repeat) tug(down); }
       if (['KeyD', 'ArrowDown', 'ArrowRight'].includes(e.code)) { e.preventDefault(); dheel(down); }
+      if (e.code === 'KeyV' && !e.repeat) talk(down);
       if (e.code === 'KeyF' && down && !e.repeat) input.current.land = true;
       if (e.code === 'Escape' && down) onExit();
     };
     const down = (e: KeyboardEvent) => key(e, true), up = (e: KeyboardEvent) => key(e, false);
-    const release = () => { fingers.current.clear(); dheel(false); tug(false); }; // also when a call or another app takes the screen
+    const release = () => { fingers.current.clear(); dheel(false); tug(false); talk(false); }; // also when a call or another app takes the screen
     addEventListener('keydown', down); addEventListener('keyup', up); addEventListener('blur', release); document.addEventListener('visibilitychange', release);
     return () => { removeEventListener('keydown', down); removeEventListener('keyup', up); removeEventListener('blur', release); document.removeEventListener('visibilitychange', release); };
-  }, [tug, dheel, onExit]);
+  }, [tug, dheel, talk, onExit]);
 
   const press6 = useCallback((n: number) => {
     if (resting) return;
@@ -323,6 +345,7 @@ export default function Game({ mode, t, onFinish, onExit, onAgain, onAlone, onNe
       </div>
       <div className="hud notes" aria-live="polite">
         {toast && !toast.big && !result && <div key={toast.id} className="note toast">{toast.rank ? <><b>#{toast.rank}</b>{t('board')} · {t('today')}</> : toast.text}</div>}
+        {talkers.length > 0 && !result && <div className="note talks"><Mic />{people.filter((f) => talkers.includes(f.id)).map((f) => f.name).join(', ')}</div>}
         {said && !result && <div key={said.id} className="note said">{said.text}</div>}
       </div>
 
@@ -335,8 +358,18 @@ export default function Game({ mode, t, onFinish, onExit, onAgain, onAlone, onNe
               <button aria-pressed={off} className={off ? 'off' : ''} onClick={() => hide(f.name, !off)}>{f.name}</button>
               <button onClick={() => { report(f.name); setBoard(false); setToast({ id: Date.now(), big: false, text: t('reported') }); }}>⚑ {t('report')}</button>
             </span>; })}</p>}
+            {voice === 'on' && <p><button onClick={() => { callIn.current(false); setBoard(false); }}>{t('voiceLeave')}</button></p>}
           </div>}
         </div>
+      )}
+      {mode.kind === 'online' && hud.canTalk && !result && !board && (voice === 'on'
+        ? <button key="hold" className={`voice ${live ? 'live' : ''} ${save.swap ? 'swap' : ''}`} aria-label={t('voiceHold')} {...press(talk)}><Mic /></button>
+        : <button key="join" className={`voice off ${save.swap ? 'swap' : ''}`} disabled={voice === 'joining'} onClick={() => (save.voiced ? callIn.current(true) : setAsking(true))}><Mic />{t(voice === 'joining' ? 'connecting' : 'voice')}</button>)}
+      {asking && (
+        <div className="overlay" role="dialog" aria-label={t('voiceTitle')}><div className="card voicecard">
+          <h2>{t('voiceTitle')}</h2><p>{t('voiceText')}</p>
+          <div className="row"><button className="primary" onClick={() => { update({ voiced: true }); setAsking(false); callIn.current(true); }}>{t('voiceJoin')}</button><button onClick={() => setAsking(false)}>{t('voiceNo')}</button></div>
+        </div></div>
       )}
       <div className="hud side">
         <div className="wind"><svg viewBox="-12 -12 24 24" style={{ rotate: `${Math.atan2(hud.wind.s, hud.wind.x * 1.4) * -57.3 + 90}deg` }}><path d="M0-9 6 7 0 3.5-6 7Z" /></svg><span><small>{t('wind')}</small>{(hud.wind.s * 5.2).toFixed(1)} m/s</span></div>

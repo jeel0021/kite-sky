@@ -18,6 +18,10 @@ npm run build
 3. Add **Redis** (Storage → Marketplace → Upstash Redis, or any Redis) so that `REDIS_URL` or `KV_URL` is set.
 4. Redeploy.
 
+Voice chat needs a [LiveKit](https://livekit.io) project: set `LIVEKIT_URL`, `LIVEKIT_API_KEY` and `LIVEKIT_API_SECRET`, on Vercel in the project
+settings and locally in `.env` (never committed). Without them the game runs and shows no voice button. The free plan has 5,000 minutes a
+month, counted for everybody who is in voice chat, also while silent. Tickets come from `src/server/voice.ts`.
+
 Without Redis the site works, but two players can land on different server instances and not see each
 other, and leaderboard scores are lost when an instance stops.
 
