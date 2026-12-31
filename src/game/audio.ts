@@ -4,6 +4,18 @@ import { createDirector, type Cue } from './director';
 import { CLIPS, EFFECTS, RULES, type Clip, type MemeMode, type Moment } from './memes';
 import type { Lang } from './save';
 
+let clicks: AudioContext | undefined;
+/** The small sound of a button. It also works in the menu, before the game's own sound has started. */
+export function tap(firm: boolean, volume: number) {
+  if (!volume || typeof AudioContext === 'undefined') return;
+  const c = ctx ?? (clicks ??= new AudioContext()), o = c.createOscillator(), g = c.createGain();
+  void c.resume();
+  const t = c.currentTime, long = firm ? 0.09 : 0.035;
+  o.frequency.setValueAtTime(firm ? 240 : 1100, t); o.frequency.exponentialRampToValueAtTime(firm ? 80 : 520, t + long);
+  g.gain.setValueAtTime((firm ? 0.4 : 0.09) * volume, t); g.gain.exponentialRampToValueAtTime(0.0001, t + long);
+  o.connect(g).connect(c.destination); o.start(t); o.stop(t + long + 0.01);
+}
+
 /** Volumes are 0 to 1. */
 export type Levels = { music: number; fx: number; voice: number; mode: MemeMode; lang: Lang };
 let ctx: AudioContext | undefined;

@@ -5,7 +5,7 @@ import type { WebSocket } from 'ws';
 import { TERRACES, cleanDesign, kiteById, manjhaById } from '../game/data';
 import { addBot, addFlyer, applyInput, createWorld, drainEvents, loadWorld, saveWorld, step, view, type Input, type Profile, type World } from '../game/sim';
 import { TAUNTS, TAUNT_PAUSE } from '../game/memes';
-import { pack } from '../game/wire';
+import { packer } from '../game/wire';
 import { nameFor } from './names';
 import { STALE, type Store } from './store';
 
@@ -20,7 +20,7 @@ type Client = { id: string; member: Member; heard: number };
 type Room = {
   key: string; terrace: number; clients: Map<WebSocket, Client>; world?: World; remote: boolean;
   timers: NodeJS.Timeout[]; off: (() => void)[]; closed: boolean; busy: boolean; frame: number; pass: number;
-  /** the kites everybody has been told about */ sent: string;
+  /** remembers what everybody has been told */ pack: ReturnType<typeof packer>;
 };
 
 /** Puts points on the boards. Gives the new place when that is a better one in today's top three; alone on the board there is no top three. */
@@ -101,8 +101,7 @@ export function createHub(store: Store, instance: string, max = MAX_ONLINE) {
     }
     room.frame++;
     if (room.frame % 2 && !events.length) return; // 15 pictures a second, at once when something happens
-    const { packet, sent } = pack(view(world), events, room.sent, room.frame % TICK < 2), message = JSON.stringify(packet);
-    room.sent = sent;
+    const message = JSON.stringify(room.pack(view(world), events, room.frame % (TICK * 2) < 2));
     deliver(room, message);
     if (room.remote) void store.publish(`out:${room.key}`, `${instance}|${message}`).catch(console.error);
   }
@@ -140,7 +139,7 @@ export function createHub(store: Store, instance: string, max = MAX_ONLINE) {
     let found = rooms.get(key);
     if (found) return found;
     found = (async () => {
-      const room: Room = { key, terrace, clients: new Map(), remote: false, timers: [], off: [], closed: false, busy: false, frame: 0, pass: 0, sent: '' };
+      const room: Room = { key, terrace, clients: new Map(), remote: false, timers: [], off: [], closed: false, busy: false, frame: 0, pass: 0, pack: packer() };
       room.off.push(await store.subscribe(`out:${key}`, (m) => {
         const cut = m.indexOf('|');
         if (m.slice(0, cut) !== instance) deliver(room, m.slice(cut + 1));
@@ -168,7 +167,7 @@ export function createHub(store: Store, instance: string, max = MAX_ONLINE) {
 
   async function pickRoom(terrace: number, id: string) {
     for (let n = 0; ; n++) {
-      const key = `${terrace}-${n}`;
+      const key = `v2-${terrace}-${n}`; // the number goes up when server and browser learn a new way to talk
       const live = Object.entries(await store.members(key)).filter(([, v]) => Date.now() - (JSON.parse(v) as Member).seen < STALE);
       if (live.length < MAX_PLAYERS || live.some(([k]) => k === id)) return key;
     }

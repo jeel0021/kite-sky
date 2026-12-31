@@ -133,15 +133,16 @@ export function onlineSession(terrace: number, profile: Profile, secret: string)
       if ((m.type === 'taunt' || m.type === 'rank') && next === ws) events.push(m);
       if (m.type === 'full') full = true; // the server closes the line after this
       if (m.type !== 'state') return;
-      if (next !== ws) { if (!old) return; const was = ws; ws = next; was.onclose = null; was.onmessage = null; was.close(); }
       const v = unpack(m);
+      if (!v) { if (next === ws && m.events) events.push(...m.events); return; } // the next full picture is at most two seconds away
+      if (next !== ws) { if (!old) return; const was = ws; ws = next; was.onclose = null; was.onmessage = null; was.close(); }
       if (shots.length && v.t < shots.at(-1)!.t - 2) shots = [];
       shots.push(v);
       if (shots.length > 12) shots.shift();
       const me = v.flyers.find((f) => f.id === s.id);
       if (me) mine.correct(me, v.wind);
       s.status = 'live'; delay = 500; fails = 0;
-      events.push(...m.events);
+      if (m.events) events.push(...m.events);
     };
     next.onclose = () => { if (next === ws) again(); };
     clearTimeout(renew);

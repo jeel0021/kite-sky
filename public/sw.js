@@ -1,6 +1,7 @@
 // Only the installed app uses this. It keeps what the game has already fetched, so that the solo modes also open without internet.
 // Coins, the leaderboard and online play (/api) always go to the server.
-const CACHE = 'kite-sky-1', MOST = 500;
+const CACHE = 'kite-sky-1', MOST = 500, WEEK = 7 * 86400_000;
+const PAGES = ['/', '/privacy', '/how-to-play', '/hi', '/gu'];
 const file = (url) => url.origin === location.origin && /^\/(_next\/static|art|audio|models)\//.test(url.pathname);
 const keep = async (key, answer) => { if (answer.status === 200) await (await caches.open(CACHE)).put(key, answer); };
 
@@ -15,14 +16,14 @@ self.addEventListener('fetch', (e) => {
   if (request.method !== 'GET' || url.origin !== location.origin) return;
   // The page itself: the newest when there is internet, else the last one seen.
   if (request.mode === 'navigate') {
-    e.respondWith(fetch(request).then((r) => { if (url.pathname === '/') e.waitUntil(keep('/', r.clone())); return r; })
-      .catch(async () => (await caches.match('/')) ?? Response.error()));
+    e.respondWith(fetch(request).then((r) => { if (PAGES.includes(url.pathname)) e.waitUntil(keep(url.pathname, r.clone())); return r; })
+      .catch(async () => (await caches.match(url.pathname)) ?? (await caches.match('/')) ?? Response.error()));
   } else if (file(url)) {
     e.respondWith(caches.match(url.pathname).then((had) => {
-      // Code never changes under the same name. Art and sounds can, so those are looked up again for next time.
+      // Code never changes under the same name. Art and sounds can, so once a week those are looked up again for next time.
       const fresh = () => fetch(request).then((r) => { e.waitUntil(keep(url.pathname, r.clone())); return r; });
       if (!had) return fresh();
-      if (!url.pathname.startsWith('/_next/')) e.waitUntil(fresh().catch(() => {}));
+      if (!url.pathname.startsWith('/_next/') && !(Date.now() - Date.parse(had.headers.get('date')) < WEEK)) e.waitUntil(fresh().catch(() => {}));
       return had;
     }));
   }

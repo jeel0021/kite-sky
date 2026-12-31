@@ -33,6 +33,8 @@ cannot upgrade WebSockets, so use `npm run dev`.
 
 ## Players and names
 
+The server is asked as little as possible (`src/ui/state.ts`: the save is a Zustand store, server answers live in TanStack Query). Opening the game asks nothing. A solo round with points asks once, a round without points never. The shop asks once until an online round has earned coins. The leaderboard is renewed every 30 seconds only while it is open, and Vercel's cache answers most of it. Art and sounds are kept for a day before a phone asks again.
+
 There is no login. Each browser or phone keeps a secret key, and coins, unlocked terraces and places on the leaderboard belong to that key. A name has one owner (`src/server/names.ts`): when it is taken, the player gets it with a number. A name nobody uses for 90 days is free again.
 
 Three different players reporting a name take it away for a year (`Store.report`). “Delete my data” in Settings removes a player from the server (`Store.forget`) and from the browser. What is kept, and for how long, is written on `/privacy` (`src/app/privacy/page.tsx`): change both together.

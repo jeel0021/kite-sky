@@ -23,6 +23,7 @@ export async function POST(req: Request) {
   const pid = createHash('sha256').update(m.secret).digest('hex').slice(0, 16), { store } = shared();
   if (tooMany(pid)) return new Response(null, { status: 429 });
 
+  const ticket = async (terrace: number) => { run = randomUUID(); await store.putRun(run, JSON.stringify({ pid, terrace, at: Date.now() })); };
   let run: string | undefined, name: string | undefined, earned = 0, ok = true;
   if (m.op === 'get' && typeof m.name === 'string') name = await nameFor(store, pid, m.name);
   if (m.op === 'forget') { await store.forget(pid); return Response.json({ ok: true }); }
@@ -32,17 +33,17 @@ export async function POST(req: Request) {
     ok = !!item && (await store.buy(pid, item.id, item.price));
   } else if (m.op === 'start') {
     const terrace = whole(m.terrace, TERRACES.length - 1);
-    run = randomUUID();
-    await store.putRun(run, JSON.stringify({ pid, terrace, at: Date.now() }));
+    await ticket(terrace);
   } else if (m.op === 'finish') {
     // Solo games run in the browser, so their results are only believed as far as the clock allows.
     const raw = typeof m.run === 'string' ? await store.takeRun(m.run.slice(0, 40)) : null, was = raw && (JSON.parse(raw) as { pid: string; terrace: number; at: number });
     if (was && was.pid === pid) {
-      const seconds = (Date.now() - was.at) / 1000, t = TERRACES[was.terrace], most = Math.floor(seconds / 4);
+      const seconds = (Date.now() - was.at) / 1000, terrace = m.terrace === undefined ? was.terrace : whole(m.terrace, TERRACES.length - 1), t = TERRACES[terrace], most = Math.floor(seconds / 4);
       const cuts = Math.min(most, whole(m.cuts, 99)), loots = Math.min(most, whole(m.loots, 99));
       earned = Math.min(200, Math.round((cuts * 100 + loots * 40) / 5));
       await store.pay(pid, earned);
-      if (m.won === true && cuts >= t.goal && loots >= t.loots && was.terrace <= (await store.wallet(pid)).unlocked) await store.unlock(pid, Math.min(TERRACES.length - 1, was.terrace + 1));
+      if (m.won === true && cuts >= t.goal && loots >= t.loots && terrace <= (await store.wallet(pid)).unlocked) await store.unlock(pid, Math.min(TERRACES.length - 1, terrace + 1));
+      await ticket(terrace); // for the next round, so that it need not ask
     } else ok = false;
   }
   return Response.json({ ok, run, name, earned, saved: store.shared, ...(await store.wallet(pid)) });

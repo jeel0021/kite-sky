@@ -4,15 +4,39 @@ import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { WebSocket, WebSocketServer } from 'ws';
-import { cleanText } from '../src/game/data';
+import { cleanText, KITES, TERRACES } from '../src/game/data';
 import { nameFor, nameKey } from '../src/server/names';
 import { climb, createHub, MAX_PLAYERS } from '../src/server/hub';
-import { unpacker } from '../src/game/wire';
+import { packer, unpacker } from '../src/game/wire';
+import { addBot, addFlyer, createWorld, drainEvents, step, view } from '../src/game/sim';
 import { redisAddress, shared } from '../src/server/store';
 
 assert.equal(redisAddress({ STORAGE_REDIS_URL: 'redis://a:1' }), 'redis://a:1', 'any prefix works');
 assert.equal(redisAddress({ KV_REST_API_URL: 'https://x.upstash.io', KV_REST_API_TOKEN: 't' }), 'rediss://default:t@x.upstash.io:6379');
 assert.equal(redisAddress({ DATABASE_URL: 'postgres://a' }), undefined);
+
+// What the browser puts together is what the server saw, also after a lost message; and it stays small.
+{
+  const w = createWorld(TERRACES[4], 5), pack = packer(), unpack = unpacker(), late = unpacker();
+  for (const id of ['a', 'b']) addFlyer(w, id, { name: id, kiteId: 'gulab', manjhaId: 'gulabi', design: KITES[0].design });
+  for (let i = 0; i < 8; i++) addBot(w, 0.8);
+  let size = 0, blind = 0;
+  for (let f = 0; f < 1800; f++) {
+    step(w, 1 / 30);
+    const events = drainEvents(w);
+    if (f % 2 && !events.length) continue;
+    const seen = view(w), text = JSON.stringify(pack(seen, events, f % 60 < 2)), got = unpack(JSON.parse(text))!;
+    size += text.length;
+    assert.deepEqual(got.flyers.filter((x) => !x.bot), JSON.parse(JSON.stringify(seen.flyers.filter((x) => !x.bot))), 'players exactly');
+    for (const [i, x] of got.flyers.entries()) for (const k of ['x', 'y', 'z', 'heading', 'len', 'health', 'score', 'down', 'contact'] as const) assert.ok(x[k] === seen.flyers[i][k], `${k}: ${x[k]} is not ${seen.flyers[i][k]}`);
+    assert.deepEqual([got.loose, got.contacts], JSON.parse(JSON.stringify([seen.loose, seen.contacts])));
+    if (f % 200 < 4) continue; // this receiver loses a message now and then
+    const other = late(JSON.parse(text));
+    if (other) { blind = 0; assert.deepEqual(other.flyers.filter((x) => !x.bot), got.flyers.filter((x) => !x.bot), 'right again after a loss'); } else assert.ok(++blind <= 32, 'and soon');
+  }
+  console.log(`a full terrace: ${(size / 60 / 1024).toFixed(1)} KB a second for each player`);
+  assert.ok(size / 60 < 11 * 1024);
+}
 
 const { store } = shared();
 const backend = store.shared ? 'Redis' : 'memory';
@@ -44,7 +68,8 @@ function join(url: string, name: string) {
       if (m.type === 'taunt' || m.type === 'rank') notes.push(m);
       if (m.type === 'state') {
         const first = !state?.flyers.some((f: any) => f.id === id);
-        state = unpack(m);
+        state = unpack(m) ?? state;
+        if (!state) return;
         if (first && state.flyers.some((f: any) => f.id === id)) resolve({ ws, id, view: () => state, notes });
       }
     });

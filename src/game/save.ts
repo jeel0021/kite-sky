@@ -7,11 +7,12 @@ export type Lang = 'en' | 'hi' | 'gu';
 export type Save = {
   name: string; coins: number; unlocked: number; kites: string[]; manjhas: string[]; kite: string; manjha: string;
   designs: Record<string, Design>; lang: Lang; swap: boolean; /** 0 to 1 */ musicVol: number; fxVol: number; voiceVol: number; memeMode: MemeMode; haptics: boolean; quality: Quality; tutored: boolean; /** the rules for playing with others */ agreed: boolean; /** names this player does not want to see */ hidden: string[]; stars: Record<number, number>; secret: string;
+  /** the name the server last gave us */ named: string; /** the server has confirmed the coins and purchases above */ synced: boolean;
 };
 
 const fresh = (): Save => ({
   name: '', coins: 50, unlocked: 0, kites: ['gulab'], manjhas: ['gulabi'], kite: 'gulab', manjha: 'gulabi',
-  designs: {}, lang: 'en', swap: false, musicVol: 0.7, fxVol: 1, voiceVol: 1, memeMode: 'full', haptics: true, quality: 'auto', tutored: false, agreed: false, hidden: [], stars: {}, secret: Math.random().toString(36).slice(2) + Date.now().toString(36),
+  designs: {}, lang: 'en', swap: false, musicVol: 0.7, fxVol: 1, voiceVol: 1, memeMode: 'full', haptics: true, quality: 'auto', named: '', synced: false, tutored: false, agreed: false, hidden: [], stars: {}, secret: Math.random().toString(36).slice(2) + Date.now().toString(36),
 });
 
 const KEY = 'manjha-sky';

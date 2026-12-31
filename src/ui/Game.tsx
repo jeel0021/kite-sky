@@ -3,7 +3,9 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { TERRACES, manjhaById } from '@/game/data';
 import { loadMemes, meme, penchDrums, play, quiet, setAir, setEar, setTheme } from '@/game/audio';
 import { RULES, TAUNT_PAUSE, linesOf, type Moment } from '@/game/memes';
-import { designOf, type Save } from '@/game/save';
+import { designOf } from '@/game/save';
+import { feel, FIRM, SOFT } from './feel';
+import { hide, report, update, useSave } from './state';
 import { Scene } from '@/game/scene';
 import { localSession, onlineSession, type Session } from '@/game/session';
 import { MAX_LEN, MIN_LEN, SPOTS, aimAt, type KiteView, type Wind } from '@/game/sim';
@@ -16,8 +18,8 @@ type Hud = { me?: KiteView; foe?: KiteView; /** the best on this terrace, and al
 const LIVES = 4, CHALLENGE_TIME = 90;
 const LESSONS: Key[] = ['tutTap', 'tutDheel', 'tutSteer', 'tutCross', 'tutLoot'];
 
-export default function Game({ mode, save, t, onFinish, onExit, onAgain, onAlone, onNext, onHide, onReport }: {
-  mode: Mode; save: Save; t: T; onFinish(r: Result): void; onExit(): void; onAgain(): void; onAlone(): void; onNext?: () => void; onHide(name: string, on: boolean): void; onReport(name: string): void;
+export default function Game({ mode, t, onFinish, onExit, onAgain, onAlone, onNext }: {
+  mode: Mode; t: T; onFinish(r: Result): void; onExit(): void; onAgain(): void; onAlone(): void; onNext?: () => void;
 }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const input = useRef({ tugs: 0, pull: false, dheel: false, reel: 0 });
@@ -35,19 +37,18 @@ export default function Game({ mode, save, t, onFinish, onExit, onAgain, onAlone
   const [noGl, setNoGl] = useState(false);
   const terrace = TERRACES[mode.terrace], school = mode.kind === 'tutorial';
   // Values that must not restart the game when they change.
-  const props = useRef({ save, t, onFinish });
+  const save = useSave(), props = useRef({ save, t, onFinish });
   props.current = { save, t, onFinish };
 
-  const buzz = useCallback((p: number | number[]) => { if (props.current.save.haptics) navigator.vibrate?.(p); }, []);
   const tug = useCallback((down: boolean) => {
     clearTimeout(hold.current);
     input.current.pull = false;
     if (!down) return;
     input.current.tugs++;
     hold.current = setTimeout(() => { input.current.pull = true; }, 220); // keep holding for a steady pull
-    play.tug(); buzz(12); kick.current();
-  }, [buzz]);
-  const dheel = useCallback((on: boolean) => { input.current.dheel = on; }, []);
+    play.tug(); feel(SOFT); kick.current();
+  }, []);
+  const dheel = useCallback((on: boolean) => { if (on && !input.current.dheel) feel(SOFT); input.current.dheel = on; }, []);
   // Which fingers are on what: lifting one never lets go of what another still holds.
   const fingers = useRef(new Map<number, (on: boolean) => void>());
   const touch = (id: number, act: (on: boolean) => void) => { fingers.current.set(id, act); act(true); };
@@ -88,7 +89,7 @@ export default function Game({ mode, save, t, onFinish, onExit, onAgain, onAlone
       done = true;
       input.current.dheel = input.current.pull = false;
       const r: Result = { score: me.score, cuts: me.cuts, loots: me.loots, won, stars: won ? (me.lost === 0 ? 3 : me.lost === 1 ? 2 : 1) : 0 };
-      setResult(r); quiet();
+      setResult(r); quiet(); feel(won ? [60, 50, 60, 50, 160] : FIRM);
       if (won) {
         const fresh = mode.kind === 'festival' && mode.terrace >= props.current.save.unlocked && mode.terrace < TERRACES.length - 1, cue = fresh ? say('unlock') : null;
         if (cue) setSaid({ id: performance.now(), text: cue.caption }); else play.cheer();
@@ -113,6 +114,7 @@ export default function Game({ mode, save, t, onFinish, onExit, onAgain, onAlone
       const people = v.flyers.filter((f) => !f.bot && f.id !== session.id), { hidden } = props.current.save;
       if (people.some((f) => hidden.includes(f.name))) v.flyers = v.flyers.map((f) => (!f.bot && f.id !== session.id && hidden.includes(f.name) ? { ...f, name: props.current.t('player'), design: { ...f.design, text: '' } } : f));
       const me = v.flyers.find((f) => f.id === session.id);
+      if (mode.kind === 'online' && me && me.name !== props.current.save.named) update({ name: me.name, named: me.name }); // the terrace knows our name: no need to ask
       const { t } = props.current;
       const { at: ear, to: facing } = scene.ear();
       setEar(ear, facing);
@@ -140,12 +142,12 @@ export default function Game({ mode, save, t, onFinish, onExit, onAgain, onAlone
           scene.cut(e.at, mine || lost);
           setToast({ id: now, big: mine || lost, rare: cue?.rare, text: cue?.caption ?? (mine ? t('youCut') : lost ? t('youLost') : t('cut', { a: e.byName, b: e.victimName })) });
           if ((mine || lost) && mode.kind !== 'online') slow = 0.6;
-          if (mine) { if (cue) play.farCheer(); else play.cheer(); buzz([70, 40, 140]); } else if (lost) { if (!cue) play.sad(); buzz(220); } else play.farCheer();
+          if (mine) { if (cue) play.farCheer(); else play.cheer(); feel([70, 40, 140]); } else if (lost) { if (!cue) play.sad(); feel(220); } else play.farCheer();
           if (school && mine && step === 3) next();
         } else {
           const robbed = !mine && (e.cutter === session.id || e.owner === session.id), cue = mine ? say('loot') : robbed ? say('stolen') : null;
           setToast({ id: now, big: false, rare: cue?.rare, text: cue?.caption ?? (mine ? t('looted') : t('loot', { a: e.byName })) });
-          if (mine) { if (!cue) play.loot(); buzz([30, 30, 60]); }
+          if (mine) { if (!cue) play.loot(); feel([30, 30, 60]); }
           if (school && mine && step === 4) next();
         }
       }
@@ -168,7 +170,7 @@ export default function Game({ mode, save, t, onFinish, onExit, onAgain, onAlone
       if (me?.contact && !wasTouching) { play.touch(); }
       wasTouching = !!me?.contact;
       buzzIn -= real;
-      if (me?.contact && buzzIn <= 0) { buzz(18); buzzIn = 0.12; }
+      if (me?.contact && buzzIn <= 0) { feel(18); buzzIn = 0.12; }
       if (!done) setAir({ wind: v.wind.s, slide: me && !me.down ? me.slide : 0, tension: me?.tension ?? 0, speed: me?.vel ?? 0, contact: !!me?.contact });
       scene.render(v, session.id, dt);
 
@@ -229,7 +231,7 @@ export default function Game({ mode, save, t, onFinish, onExit, onAgain, onAlone
       void loadMemes(props.current.save.lang); // only now: the game itself never waits for a joke
     })().catch((e) => { console.error(e); if (!gone) setNoGl(true); });
     return () => { gone = true; cancelAnimationFrame(frame); room.disconnect(); clearTimeout(hold.current); quiet(); session?.close(); scene.dispose(); };
-  }, [mode, terrace, school, buzz]);
+  }, [mode, terrace, school]);
 
   useEffect(() => {
     const key = (e: KeyboardEvent, down: boolean) => {
@@ -313,8 +315,8 @@ export default function Game({ mode, save, t, onFinish, onExit, onAgain, onAlone
           {board && <div>
             {linesOf('taunt', save.lang).slice(0, 6).map((c, n) => <button key={c.file} disabled={resting} onClick={() => press6(n)}>{c[save.lang]}</button>)}
             {people.length > 0 && <p>{t('hideWho')}{people.map((f) => { const off = save.hidden.includes(f.name); return <span key={f.id}>
-              <button aria-pressed={off} className={off ? 'off' : ''} onClick={() => onHide(f.name, !off)}>{f.name}</button>
-              <button onClick={() => { onReport(f.name); setBoard(false); setToast({ id: Date.now(), big: false, text: t('reported') }); }}>⚑ {t('report')}</button>
+              <button aria-pressed={off} className={off ? 'off' : ''} onClick={() => hide(f.name, !off)}>{f.name}</button>
+              <button onClick={() => { report(f.name); setBoard(false); setToast({ id: Date.now(), big: false, text: t('reported') }); }}>⚑ {t('report')}</button>
             </span>; })}</p>}
           </div>}
         </div>

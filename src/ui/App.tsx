@@ -3,12 +3,14 @@ import dynamic from 'next/dynamic';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { KITES, MANJHAS, artOf, PATTERNS, STICKERS, TERRACES, cleanText, cleanDesign, kiteById, manjhaById, type Design, type Pattern } from '@/game/data';
 import { translator, type Key } from '@/game/i18n';
-import { designOf, eraseAll, levelsOf, loadSave, storeSave, type Save } from '@/game/save';
+import { designOf, levelsOf, type Save } from '@/game/save';
 import { paintKite } from '@/game/textures';
-import { fromServer, wallet, type Wallet } from '@/game/wallet';
 import { initAudio, setLevels, setTheme } from '@/game/audio';
 import { fullOnPhone, keepCopy, toggleFull, useBars } from './screen';
 import type { Result } from './Game';
+import { feelButtons } from './feel';
+import { Policy } from './Policy';
+import { buy, earnedOnline, finishRun, forget, rename, report, startRun, update, useBoard, useCrowd, useSave, useWallet, type Range } from './state';
 
 // The 3D game is large, and the menu does not need it: it is fetched once a player heads for a terrace.
 const loadGame = () => import('./Game');
@@ -43,45 +45,27 @@ const MORE = [
   { app: 'com.multicodegenius.shipstream', art: 'slipstream-rush', name: 'Slipstream Rush', about: 'moreSlip' },
 ] as const;
 
-type Screen = 'home' | 'online' | 'festival' | 'free' | 'shop' | 'design' | 'board' | 'settings' | 'more';
+type Screen = 'home' | 'online' | 'festival' | 'free' | 'shop' | 'design' | 'board' | 'settings' | 'more' | 'privacy';
 
 export default function App() {
-  const [save, setSave] = useState<Save>(loadSave);
-  const [screen, setScreen] = useState<Screen>('home');
+  const save = useSave();
+  const [screen, setScreen] = useState<Screen>('home'), [from, setFrom] = useState<Screen>('home');
   const [mode, setMode] = useState<Mode | null>(null);
   const [run, setRun] = useState(0);
   const [wind, setWind] = useState<number | undefined>();
   const [challenge, setChallenge] = useState<Challenge | null>(readChallenge);
   const bars = useBars(), t = useMemo(() => translator(save.lang), [save.lang]);
-  const update = (patch: Partial<Save> | ((s: Save) => Partial<Save>)) => setSave((s) => ({ ...s, ...(typeof patch === 'function' ? patch(s) : patch) }));
-  useEffect(() => storeSave(save), [save]);
   useEffect(() => setLevels(levelsOf(save)), [save.musicVol, save.fxVol, save.voiceVol, save.memeMode, save.lang]);
   useEffect(() => { document.documentElement.lang = save.lang; }, [save.lang]);
 
-  const server = useRef<Wallet | null>(null), runId = useRef<string | undefined>(undefined);
-  const heard = (w: Wallet | null) => { if (w) server.current = w; update((s) => fromServer(w, s)); return w; };
-  const secret = save.secret, playing = mode?.kind;
-  // The name goes along, and comes back with a number when somebody else has it.
+  const playing = !!mode, bank = useWallet(screen === 'shop' && !playing), crowd = useCrowd(screen === 'online' && !playing);
   const [taken, setTaken] = useState('');
-  const sync = () => {
-    const sent = save.name, wish = sent.trim();
-    void wallet(secret, 'get', { name: wish }).then((w) => {
-      const name = heard(w)?.name;
-      if (!name) return;
-      setTaken(wish && name !== wish ? wish : '');
-      update((s) => (s.name === sent ? { name } : {})); // unless they typed on in the meantime
-    });
+  /** The server hears a name when the player has typed a new one; otherwise when they join an online terrace. */
+  const saveName = () => {
+    const wish = save.name.trim();
+    if (wish && wish !== save.named) void rename(wish).then((name) => setTaken(name !== wish ? wish : '')).catch(() => {});
   };
-  useEffect(() => { if (!playing) sync(); }, [secret, playing]);
-
-  const [crowd, setCrowd] = useState<{ playing: number; max: number } | null>(null);
-  useEffect(() => {
-    if (screen !== 'online' || playing) return;
-    let gone = false;
-    setCrowd(null);
-    void fetch('/api/online').then((r) => (r.ok ? r.json() : null)).then((c) => { if (!gone) setCrowd(c); }).catch(() => {}); // only a hint; the server decides at the door
-    return () => { gone = true; };
-  }, [screen, playing]);
+  useEffect(feelButtons, []);
 
   useEffect(() => { if (screen !== 'home') loadGame().catch(() => {}); }, [screen]);
   useEffect(() => { void keepCopy(loadGame); }, []);
@@ -97,8 +81,7 @@ export default function App() {
   }, [away]);
 
   const start = (m: Mode) => {
-    runId.current = undefined;
-    if (m.kind === 'festival' || m.kind === 'challenge') void wallet(secret, 'start', { terrace: m.terrace }).then((w) => { runId.current = w?.run; });
+    if (m.kind === 'festival' || m.kind === 'challenge') startRun(m.terrace);
     setTheme(TERRACES[m.terrace].sky === 'night'); // first, so that only the right music is fetched
     initAudio(levelsOf(save));
     fullOnPhone();
@@ -109,34 +92,30 @@ export default function App() {
   const finish = (r: Result) => {
     if (mode?.kind === 'tutorial') return update({ tutored: true });
     const festival = mode?.kind === 'festival' ? mode.terrace : -1;
+    // Shown at once; the server's answer replaces it.
     update((s) => ({
       ...(festival >= 0 ? { stars: { ...s.stars, [festival]: Math.max(s.stars[festival] ?? 0, r.stars) } } : {}),
-      // With a database the server keeps the coins; without one they stay on this device.
-      ...(server.current?.saved ? {} : { coins: s.coins + Math.round((r.cuts * 100 + r.loots * 40) / 5), unlocked: r.won && festival >= 0 ? Math.max(s.unlocked, Math.min(TERRACES.length - 1, festival + 1)) : s.unlocked }),
+      ...(r.won && festival >= 0 ? { unlocked: Math.max(s.unlocked, Math.min(TERRACES.length - 1, festival + 1)) } : {}),
+      coins: s.coins + Math.round((r.cuts * 100 + r.loots * 40) / 5),
     }));
-    if (mode?.kind !== 'online' && runId.current) void wallet(secret, 'finish', { run: runId.current, cuts: r.cuts, loots: r.loots, won: r.won }).then(heard);
+    if (mode?.kind === 'online') earnedOnline();
+    else if (mode?.kind === 'festival' || mode?.kind === 'challenge') void finishRun({ terrace: mode.terrace, cuts: r.cuts, loots: r.loots, won: r.won });
   };
   const take = async (item: { id: string; price: number }, kite: boolean) => {
     const s = save, use = { [kite ? 'kite' : 'manjha']: item.id }, list = kite ? s.kites : s.manjhas;
     if (list.includes(item.id)) return update(use);
-    if (server.current?.saved) { const w = await wallet(secret, 'buy', { item: item.id }); if (heard(w)?.ok) update(use); return; }
+    const w = await buy(item.id);
+    if (!w || w.saved) { if (w?.ok) update(use); return; } // a server without a database cannot keep purchases: this device does
     if (s.coins >= item.price) update({ ...use, coins: s.coins - item.price, [kite ? 'kites' : 'manjhas']: [...list, item.id] });
   };
 
-  const hide = (name: string, on: boolean) => update((s) => ({ hidden: on ? [...s.hidden.filter((n) => n !== name), name].slice(-200) : s.hidden.filter((n) => n !== name) }));
-  const report = (name: string) => { hide(name, true); void wallet(secret, 'report', { name }); };
   const [erase, setErase] = useState<'' | 'ask' | 'busy' | 'failed'>('');
-  const forget = async () => {
-    setErase('busy');
-    // The server first: without the key in this browser nobody could ask for it any more.
-    if (!(await wallet(secret, 'forget'))?.ok) return setErase('failed');
-    await eraseAll().catch(() => {});
-    location.replace('/');
-  };
+  const wipe = async () => { setErase('busy'); if (!(await forget())) setErase('failed'); };
+  const policy = () => { setFrom(screen); setScreen('privacy'); };
 
   if (mode) {
     return (
-      <Game onHide={hide} onReport={report} key={run} mode={mode} save={save} t={t} onFinish={finish}
+      <Game key={run} mode={mode} t={t} onFinish={finish}
         onExit={() => setMode(null)}
         onAgain={() => start(mode)}
         onAlone={() => start({ kind: 'free', terrace: mode.terrace <= save.unlocked ? mode.terrace : 0 })}
@@ -146,7 +125,7 @@ export default function App() {
 
   const head = (title: Key) => (
     <header className="head">
-      <button className="ghost" onClick={() => setScreen('home')}>‹ {t('back')}</button>
+      <button className="ghost" onClick={() => setScreen(screen === 'privacy' ? from : 'home')}>‹ {t('back')}</button>
       <h2>{t(title)}</h2>
       <span className="coins">{save.coins} {t('coins')}</span>
     </header>
@@ -159,7 +138,7 @@ export default function App() {
           <div className="hero">
             <h1>Kite<br />Sky</h1>
             <p>{t('tagline')}</p>
-            <input value={save.name} maxLength={12} placeholder={t('name')} aria-label={t('name')} onChange={(e) => { setTaken(''); update({ name: e.target.value }); }} onBlur={sync} onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }} />
+            <input value={save.name} maxLength={12} placeholder={t('name')} aria-label={t('name')} onChange={(e) => { setTaken(''); update({ name: e.target.value }); }} onBlur={saveName} onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }} />
             {taken && <p className="small warn" role="status">{t('nameTaken', { a: taken, b: save.name })}</p>}
             <p className="small">{t('help')} <a href={{ en: '/how-to-play', hi: '/hi', gu: '/gu' }[save.lang]}>{t('guide')}</a></p>
             {bars === 'home' && <p className="small">{t('addHome')}</p>}
@@ -197,7 +176,7 @@ export default function App() {
           </div>}
           {screen === 'online' && !save.agreed ? <div className="card rules">
             <h3>{t('rulesTitle')}</h3><p>{t('rules')}</p>
-            <div className="row"><button className="primary" onClick={() => update({ agreed: true })}>{t('agree')}</button><a className="button" href="/privacy">{t('privacy')}</a></div>
+            <div className="row"><button className="primary" onClick={() => update({ agreed: true })}>{t('agree')}</button><button onClick={policy}>{t('privacy')}</button></div>
           </div> : <>
           {screen === 'online' && crowd && <p className={crowd.playing >= crowd.max ? 'warn' : 'small crowd'} role="status">{crowd.playing >= crowd.max && `${t('full1')}: `}{t('crowd', { n: crowd.playing, m: crowd.max })}</p>}
           <div className="grid">
@@ -219,7 +198,7 @@ export default function App() {
       {screen === 'shop' && (
         <section className="panel">
           {head('shop')}
-          {server.current && !server.current.saved && <p className="small warn">{t('localCoins')}</p>}
+          {bank && !bank.saved && <p className="small warn">{t('localCoins')}</p>}
           <div className="grid">
             {[...KITES.map((k) => ({ item: k, kite: true })), ...MANJHAS.map((m) => ({ item: m, kite: false }))].map(({ item, kite }) => {
               const owned = (kite ? save.kites : save.manjhas).includes(item.id);
@@ -243,7 +222,7 @@ export default function App() {
       )}
 
       {screen === 'design' && <section className="panel">{head('design')}<Designer save={save} update={update} t={t} /></section>}
-      {screen === 'board' && <section className="panel">{head('board')}<Board t={t} secret={secret} hidden={save.hidden} onReport={report} /></section>}
+      {screen === 'board' && <section className="panel">{head('board')}<Board t={t} /></section>}
       {screen === 'more' && (
         <section className="panel">
           {head('more')}
@@ -258,6 +237,7 @@ export default function App() {
           </div>
         </section>
       )}
+      {screen === 'privacy' && <section className="panel">{head('privacy')}<article className="guide" lang="en"><Policy /></article></section>}
       {screen === 'settings' && (
         <section className="panel narrow">
           {head('settings')}
@@ -284,10 +264,10 @@ export default function App() {
           {bars === 'home' ? <p className="small">{t('addHome')}</p> : <button onClick={toggleFull}>{t('full')}</button>}
           <p className="small">{t('keys')}</p>
           <a className="button" href="/sounds">♪ {t('allSounds')}</a>
-          <a className="button" href="/privacy">{t('privacy')}</a>
+          <button onClick={policy}>{t('privacy')}</button>
           {!erase ? <button onClick={() => setErase('ask')}>{t('forget')}</button> : <div className="card rules" role="alert">
             <p>{t(erase === 'failed' ? 'forgetNo' : 'forgetAsk')}</p>
-            <div className="row"><button disabled={erase === 'busy'} onClick={() => void forget()}>{t('forget')}</button><button className="primary" disabled={erase === 'busy'} onClick={() => setErase('')}>{t('back')}</button></div>
+            <div className="row"><button disabled={erase === 'busy'} onClick={() => void wipe()}>{t('forget')}</button><button className="primary" disabled={erase === 'busy'} onClick={() => setErase('')}>{t('back')}</button></div>
           </div>}
           <p className="small">{t('credits')}</p>
         </section>
@@ -349,20 +329,9 @@ function Designer({ save, update, t }: { save: Save; update: (p: Partial<Save>) 
   );
 }
 
-function Board({ t, secret, hidden, onReport }: { t: T; secret: string; hidden: string[]; onReport: (name: string) => void }) {
-  const [range, setRange] = useState<'today' | 'week' | 'all'>('today');
-  const [terrace, setTerrace] = useState('');
-  const [data, setData] = useState<{ rows: { name: string; points: number }[]; me?: { rank: number; of: number } | null; saved: boolean } | null>(null);
-  useEffect(() => {
-    let live = true;
-    setData(null);
-    // The board knows players by a fingerprint of their secret, never by the secret itself.
-    const who = crypto.subtle?.digest('SHA-256', new TextEncoder().encode(secret)).then((d) => [...new Uint8Array(d)].slice(0, 8).map((b) => b.toString(16).padStart(2, '0')).join('')).catch(() => '') ?? Promise.resolve('');
-    const ask = () => who.then((pid) => fetch(`/api/board?range=${range}&pid=${pid}${terrace && `&terrace=${terrace}`}`)).then((r) => r.json()).then((d) => live && setData(d)).catch(() => live && setData((old) => old ?? { rows: [], saved: true }));
-    void ask();
-    const again = setInterval(ask, 5000); // scores move while you look
-    return () => { live = false; clearInterval(again); };
-  }, [range, terrace, secret]);
+function Board({ t }: { t: T }) {
+  const [range, setRange] = useState<Range>('today'), [terrace, setTerrace] = useState(''), hidden = useSave((s) => s.hidden);
+  const { data, isPending, mine, place } = useBoard(range, terrace);
   return (
     <div className="boardlist">
       <div className="row">
@@ -372,8 +341,10 @@ function Board({ t, secret, hidden, onReport }: { t: T; secret: string; hidden: 
           {TERRACES.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
         </select>
       </div>
-      {!data ? <p>…</p> : data.rows.length ? <ol>{data.rows.map((r, i) => <li key={i} className={data.me?.rank === i + 1 ? 'me' : ''}><i>{i + 1}</i><span>{hidden.includes(r.name) && data.me?.rank !== i + 1 ? t('player') : r.name}</span><b>{r.points}</b>{data.me?.rank !== i + 1 && !hidden.includes(r.name) && <button className="ghost flag" aria-label={`${t('report')}: ${r.name}`} title={t('report')} onClick={() => onReport(r.name)}>⚑</button>}</li>)}</ol> : <p>{t('empty')}</p>}
-      {data?.me && <p className="small">{t('yourPlace', { n: data.me.rank, m: data.me.of })}</p>}
+      {isPending ? <p>…</p> : data?.rows.length ? <ol>{data.rows.map((r, i) => { const off = i !== mine && hidden.includes(r.name); return (
+        <li key={i} className={i === mine ? 'me' : ''}><i>{i + 1}</i><span>{off ? t('player') : r.name}</span><b>{r.points}</b>{i !== mine && !off && <button className="ghost flag" aria-label={`${t('report')}: ${r.name}`} title={t('report')} onClick={() => report(r.name)}>⚑</button>}</li>
+      ); })}</ol> : <p>{t('empty')}</p>}
+      {place && <p className="small">{t('yourPlace', { n: place.rank, m: place.of })}</p>}
       {data && !data.saved && <p className="small warn">{t('tempBoard')}</p>}
     </div>
   );
