@@ -6,7 +6,7 @@
 | | |
 |---|---|
 | Release | Web and server update. The Android package does not change |
-| Commit | `47018c7` on `fix/lobby-crash-and-kite-flight`, with `main` at `f2ce377` merged in |
+| Commit | `45dfb74` on `fix/lobby-crash-and-kite-flight`, with `main` at `f2ce377` merged in |
 | Origin | https://kite-sky-rho.vercel.app, which the Android app `com.multicodegenius.kitesky` also opens (source: version 1.1, code 2) |
 | Deployed revision now | UNKNOWN: needs the Vercel dashboard |
 | Action | Merge to `main` and deploy to production. Whether a push to `main` deploys by itself is UNKNOWN; assume it does |
