@@ -221,7 +221,7 @@ export function createHub(store: Store, instance: string, max = MAX_ONLINE, voic
   }
 
   /** The number goes up when server and browser, or two servers, learn a new way to talk. */
-  const skies = (terrace: number) => Array.from({ length: Math.ceil(max / MAX_PLAYERS) + 1 }, (_, n) => `v5-${terrace}-${n}`);
+  const skies = (terrace: number) => Array.from({ length: Math.ceil(max / MAX_PLAYERS) + 1 }, (_, n) => `v6-${terrace}-${n}`);
   /** Where this player can fly. Without the database we cannot know how full the shared terraces are, so newcomers get one of our own;
    *  whoever was already flying here goes back to their sky. */
   const choices = (terrace: number, id: string) => {

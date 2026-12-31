@@ -4,13 +4,13 @@
 import type { Ev, KiteView, View } from './sim';
 
 const WHO = ['name', 'bot', 'hx', 'hy', 'hz', 'kiteId', 'manjhaId', 'design'] as const;
-const LIVE = ['x', 'y', 'z', 'heading', 'len', 'tension', 'slide', 'power', 'vel', 'health', 'el', 'az', 'ack', 'spin', 'held', 'dheel', 'pull', 'contact', 'foe', 'down', 'score', 'cuts', 'loots', 'lost', 'rise', 'risk', 'turn', 'u', 'v', 'slack', 'quirk', 'strain'] as const; // full: 32 fields is all the bits there are. // new fields go at the end: browsers with yesterday's game skip what they do not know
+const LIVE = ['x', 'y', 'z', 'heading', 'len', 'tension', 'slide', 'power', 'vel', 'health', 'el', 'az', 'ack', 'spin', 'held', 'dheel', 'pull', 'contact', 'foe', 'down', 'score', 'cuts', 'loots', 'lost', 'rise', 'risk', 'turn', 'u', 'v', 'slack', 'quirk', 'strain', 'budget', 'sinceTug'] as const; // new fields go at the end: browsers with yesterday's game skip what they do not know
 type Known = Pick<KiteView, (typeof WHO)[number]>;
 type AllSent = Exclude<keyof KiteView, 'id' | (typeof WHO)[number] | (typeof LIVE)[number]> extends never ? true : never;
 const allSent: AllSent = true; void allSent; // a new field in KiteView has to be added to one of the two lists
 
 /** Only a kite's own player needs these at every step; nobody plays a computer neighbour, so theirs wait for the full picture. */
-const OWN = new Set<string>(['el', 'az', 'ack', 'spin', 'held', 'rise', 'risk', 'turn', 'u', 'v', 'strain']);
+const OWN = new Set<string>(['el', 'az', 'ack', 'spin', 'held', 'rise', 'risk', 'turn', 'u', 'v', 'strain', 'budget', 'sinceTug']);
 /** Seen only as a slight bend or shake: for computer neighbours a small change is not worth sending. */
 const ROUGH: Record<string, number> = { tension: 60, power: 80, slide: 600, vel: 600, slack: 100 };
 
@@ -45,7 +45,7 @@ export function packer() {
       row.forEach((x, j) => {
         const was = had[j], k = LIVE[j];
         if (x === was || (bot && (OWN.has(k) || (typeof x === 'number' && Math.abs(x - (was as number)) < (ROUGH[k] ?? 0))))) return;
-        bits |= 1 << j; steps.push(typeof x === 'number' ? x - (was as number) : x); had[j] = x;
+        bits += 2 ** j; /* more than 32 fields: no bit operators */ steps.push(typeof x === 'number' ? x - (was as number) : x); had[j] = x;
       });
       return bits ? [bits, ...steps] : 0;
     });
@@ -66,7 +66,7 @@ export function unpacker() {
       p.d.forEach((step, i) => {
         if (!step) return;
         const bits = step[0] as number, row = rows[i];
-        for (let j = 0, at = 1; j < LIVE.length; j++) if (bits & (1 << j)) { const x = step[at++]; row[j] = typeof x === 'number' ? (row[j] as number) + x : x; }
+        for (let j = 0, at = 1; j < LIVE.length; j++) if (Math.floor(bits / 2 ** j) % 2) { const x = step[at++]; row[j] = typeof x === 'number' ? (row[j] as number) + x : x; }
       });
     }
     n = p.n;

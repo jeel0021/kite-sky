@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { TERRACES, KITES, cleanDesign, cleanText } from '../src/game/data';
+import { Prediction } from '../src/game/session';
 import { BACK_TIME, EYE, TOUCH, apart, handPos, MAX_LEN, aloft, behind, addBot, addFlyer, aimAt, applyInput, applyTo, createWorld, sight, drainEvents, fly, kitePos, loadWorld, round, saveWorld, step, view, windAt } from '../src/game/sim';
 
 // Bots alone must be able to fight: kites get cut, respawn, and nothing turns into NaN.
@@ -184,6 +185,45 @@ for (const kite of KITES) {
   const alone = rise(0), helped = rise(1);
   console.log(`take-off: ${alone.toFixed(1)}s, helped ${helped.toFixed(1)}s`);
   assert.ok(alone > 2.5 && alone < 6 && helped < alone - 0.5);
+}
+// Quick fingers: no press is lost, more presses never do less, and nobody out-pulls the limit.
+{
+  const pulled = (rate: number) => {
+    const s = createWorld(TERRACES[0], 9), f = aloft(addFlyer(s, 'me', { name: 'Me', kiteId: 'gulab', manjhaId: 'saada' }));
+    f.len = 100; let due = 0, idle = 0;
+    for (let i = 0; i < 480; i++) {
+      if ((due += rate / 120) >= 1) { due--; const had = f.len; applyInput(s, 'me', { tugs: 1, pull: false, dheel: false, reel: 0 }); if (f.len === had) idle++; }
+      step(s, 1 / 120);
+    }
+    assert.equal(idle, 0, `every press at ${rate} a second does something`);
+    return 100 - f.len;
+  };
+  const [five, ten, fifteen, twenty] = [5, 10, 15, 20].map(pulled);
+  console.log(`line taken in 4 s at 5, 10, 15 and 20 presses a second: ${[five, ten, fifteen, twenty].map((m) => m.toFixed(1)).join(', ')} m`);
+  assert.ok(ten > five * 1.8 && fifteen >= ten * 0.98 && twenty >= ten * 0.98 && twenty < ten * 1.15);
+}
+// Online, our own kite is flown ahead of the server. With quick presses both must agree, or the kite jerks back.
+{
+  const drift = (know: boolean) => {
+    const s = createWorld(TERRACES[0], 9), f = aloft(addFlyer(s, 'me', { name: 'Me', kiteId: 'gulab', manjhaId: 'saada' })), p = new Prediction();
+    f.len = 150;
+    const up: [number, Input][] = [], downs: [number, ReturnType<typeof view>][] = [], shown: number[] = [], real: number[] = [], WAY = 8; // frames of 1/120 s: 67 ms each way
+    let seen: ReturnType<typeof view> | undefined;
+    for (let i = 0; i < 720; i++) {
+      if (seen && i % 10 === 0) up.push([i + WAY, p.send({ tugs: 1, pull: false, dheel: false, reel: 0 })]); // 12 a second
+      while (up[0]?.[0] <= i) applyInput(s, 'me', up.shift()![1]);
+      if (i % 4 === 0) step(s, 1 / 30);
+      if (i % 8 === 0) downs.push([i + WAY, view(s)]);
+      while (downs[0]?.[0] <= i) { seen = downs.shift()![1]; const k = { ...seen.flyers[0] }; if (!know) { const had = (p as unknown as { f: typeof k | null }).f; k.budget = had?.budget ?? 3; k.sinceTug = had?.sinceTug ?? 9; } p.correct(k, seen.wind); }
+      shown.push(seen ? p.apply(seen.flyers[0], seen.wind, 1 / 120).len : NaN); real.push(f.len);
+    }
+    let worst = 0;
+    for (let i = 240; i < 700; i++) worst = Math.max(worst, Math.abs(shown[i] - real[i + WAY])); // what we saw, against what came of it
+    return worst;
+  };
+  const now = drift(true), was = drift(false);
+  console.log(`own kite against the server at 12 presses a second: ${now.toFixed(2)} m apart at most (${was.toFixed(2)} without the hands)`);
+  assert.ok(now < 0.8 && now < was);
 }
 // Two lines that only look crossed, one high up and one far below it, are no pench. When they come close in the air, they are.
 {

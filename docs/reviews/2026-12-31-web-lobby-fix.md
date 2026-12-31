@@ -6,8 +6,8 @@
 | | |
 |---|---|
 | Release | Web and server update. The Android package does not change |
-| Commit | `45dfb74` on `fix/lobby-crash-and-kite-flight`, with `main` at `f2ce377` merged in |
-| Origin | https://kite-sky-rho.vercel.app, which the Android app `com.multicodegenius.kitesky` also opens (source: version 1.1, code 2) |
+| Commit | `45dfb74` on `fix/lobby-crash-and-kite-flight`, with `main` at `ff01e48` merged in |
+| Origin | https://kite-sky-lime.vercel.app, which the Android app `com.multicodegenius.kitesky` also opens (source: version 1.2, code 3) |
 | Deployed revision now | UNKNOWN: needs the Vercel dashboard |
 | Action | Merge to `main` and deploy to production. Whether a push to `main` deploys by itself is UNKNOWN; assume it does |
 | Reach | Everybody at once, web and Android, all countries. There is no staged rollout in this repository |
@@ -50,9 +50,9 @@
 
 ## Deploying
 
-- Rooms use new keys (`v5-`), so during the deployment players on the old and new servers do not meet. Rounds under way on the old server end when it stops.
+- Rooms use new keys (`v6-`), so during the deployment players on the old and new servers do not meet. Rounds under way on the old server end when it stops.
 - Browsers with the old game can still read the new server's messages. They keep the loading screen bug until the page is reloaded, and may show a broken kinna as a caught kite.
-- Way back: redeploy `f2ce377`. No stored data changes format, so nothing has to be converted.
+- Way back: redeploy `ff01e48`. No stored data changes format, so nothing has to be converted.
 
 ## Policies read
 

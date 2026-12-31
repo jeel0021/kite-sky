@@ -2,7 +2,7 @@
 import type { Metadata } from 'next';
 import { KITES, MANJHAS, TERRACES } from '@/game/data';
 
-export const SITE = (process.env.NEXT_PUBLIC_SITE_URL ?? 'https://kite-sky-rho.vercel.app').replace(/\/$/, '');
+export const SITE = (process.env.NEXT_PUBLIC_SITE_URL ?? 'https://kite-sky-lime.vercel.app').replace(/\/$/, '');
 export const NAME = 'Kite Sky';
 export const TITLE = 'Kite Sky: free 3D kite fighting game online (Patang Baazi)';
 export const ABOUT = `Play Kite Sky free in your browser: a 3D Indian kite fighting game for Uttarayan. Cut kites online with up to 10 players on ${TERRACES.length} rooftops. No download.`;

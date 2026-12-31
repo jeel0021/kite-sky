@@ -2,9 +2,9 @@
 <resources xmlns:tools="http://schemas.android.com/tools">
     <string name="name">Kite Sky</string>
     <!-- Change both when the game gets its own domain. -->
-    <string name="host" translatable="false">kite-sky-rho.vercel.app</string>
-    <string name="site" translatable="false">https://kite-sky-rho.vercel.app/</string>
-    <string name="statements" translatable="false">[{ \"relation\": [\"delegate_permission/common.handle_all_urls\"], \"target\": { \"namespace\": \"web\", \"site\": \"https://kite-sky-rho.vercel.app\" } }]</string>
+    <string name="host" translatable="false">kite-sky-lime.vercel.app</string>
+    <string name="site" translatable="false">https://kite-sky-lime.vercel.app/</string>
+    <string name="statements" translatable="false">[{ \"relation\": [\"delegate_permission/common.handle_all_urls\"], \"target\": { \"namespace\": \"web\", \"site\": \"https://kite-sky-lime.vercel.app\" } }]</string>
     <color name="night">#2A1650</color>
     <style name="Sky" parent="@android:style/Theme.Material.NoActionBar">
         <item name="android:windowBackground">@color/night</item>
