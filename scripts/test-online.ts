@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { WebSocket, WebSocketServer } from 'ws';
 import { climb, createHub, MAX_PLAYERS } from '../src/server/hub';
+import { unpacker } from '../src/game/wire';
 import { redisAddress, shared } from '../src/server/store';
 
 assert.equal(redisAddress({ STORAGE_REDIS_URL: 'redis://a:1' }), 'redis://a:1', 'any prefix works');
@@ -15,8 +16,8 @@ const backend = store.shared ? 'Redis' : 'memory';
 store.shared = true; // always exercise checkpoints and takeover
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-async function instance(name: string) {
-  const hub = createHub(store, name);
+async function instance(name: string, max?: number) {
+  const hub = createHub(store, name, max);
   const server = createServer();
   const wss = new WebSocketServer({ server });
   wss.on('connection', (ws) => hub.connect(ws));
@@ -32,6 +33,7 @@ function join(url: string, name: string) {
     const ws = new WebSocket(url);
     sockets.push(ws);
     let state: any, id = '';
+    const unpack = unpacker();
     ws.on('open', () => ws.send(JSON.stringify({ type: 'join', terrace: 2, name, secret: name, tab: 't', kiteId: 'gulab', manjhaId: 'saada' })));
     ws.on('message', (d) => {
       const m = JSON.parse(String(d));
@@ -39,7 +41,7 @@ function join(url: string, name: string) {
       if (m.type === 'taunt' || m.type === 'rank') notes.push(m);
       if (m.type === 'state') {
         const first = !state?.flyers.some((f: any) => f.id === id);
-        state = m.view;
+        state = unpack(m);
         if (first && state.flyers.some((f: any) => f.id === id)) resolve({ ws, id, view: () => state, notes });
       }
     });
@@ -102,6 +104,25 @@ assert.ok(!asha.view().flyers.some((f: any) => f.id === last.id), 'player 11 get
   await A.stop();
   await wait(5000);
   assert.ok(bharat.view().t > t + 1, 'the follower took over the simulation');
+}
+
+// A full game: told so and sent away, the people inside keep their places, and a free place can be taken.
+{
+  const taken = await store.seated(), C = await instance('C', taken + 1), D = await instance('D', taken + 1);
+  const knock = (url: string, name: string, tab = 't') => new Promise<string>((resolve) => {
+    const ws = new WebSocket(url);
+    ws.on('open', () => ws.send(JSON.stringify({ type: 'join', terrace: 7, name, secret: name, tab })));
+    ws.on('message', (d) => { const { type } = JSON.parse(String(d)); if (type === 'full' || type === 'welcome') { resolve(type); if (type === 'welcome') ws.terminate(); } });
+  });
+  const both = await Promise.all([knock(C.url, 'Last'), knock(D.url, 'Late')]);
+  assert.deepEqual([...both].sort(), ['full', 'welcome'], 'one place, two instances: only one gets it');
+  const [inside, outside] = both[0] === 'welcome' ? ['Last', 'Late'] : ['Late', 'Last'];
+  assert.equal(await knock(D.url, inside), 'welcome', 'coming back after a broken line keeps the place');
+  assert.equal(await knock(C.url, outside), 'full');
+  bharat.ws.send('{"type":"bye"}'); bharat.ws.close();
+  await wait(500);
+  assert.equal(await knock(C.url, outside), 'welcome', 'a place that comes free can be taken');
+  await C.stop(); await D.stop();
 }
 
 clearInterval(keepAlive);

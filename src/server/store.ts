@@ -10,8 +10,14 @@ export const FIRST_COINS = 50, FREE_ITEMS = ['gulab', 'gulabi'];
 export interface Store {
   shared: boolean;
   members(room: string): Promise<Record<string, string>>;
-  setMember(room: string, id: string, value: string): Promise<void>;
+  /** Write these members, and keep their seats in the game. */
+  setMembers(room: string, values: Record<string, string>): Promise<void>;
+  /** Also gives up the seat. */
   dropMember(room: string, id: string): Promise<void>;
+  /** A seat in the whole game, over all terraces and instances. False when `max` are taken; whoever has one keeps it. */
+  seat(id: string, max: number): Promise<boolean>;
+  /** Seats taken now. */
+  seated(): Promise<number>;
   /** Take or renew the room's leader lock. True when `owner` holds it. */
   lead(room: string, owner: string): Promise<boolean>;
   release(room: string, owner: string): Promise<void>;
@@ -33,6 +39,8 @@ export interface Store {
   takeRun(id: string): Promise<string | null>;
 }
 
+/** Somebody not heard of for this long is gone, and their seat is free. */
+export const STALE = 8000;
 const DAY = 86_400_000, IST = 19_800_000;
 /** Board keys follow India time; a week starts on Monday. */
 export function boardKey(range: Range, terrace: number | null, now = Date.now()) {
@@ -44,6 +52,7 @@ const scoreKeys = (terrace: number) =>
   (['today', 'week', 'all'] as Range[]).flatMap((r) => [{ key: boardKey(r, terrace), ttl: r }, { key: boardKey(r, null), ttl: r }]);
 
 function memoryStore(): Store {
+  const seats = new Map<string, number>(), count = () => { for (const [id, at] of seats) if (Date.now() - at >= STALE) seats.delete(id); return seats.size; };
   const members = new Map<string, Record<string, string>>(), locks = new Map<string, string>();
   const subs = new Map<string, Set<(m: string) => void>>(), checkpoints = new Map<string, { v: string; at: number }>();
   const wallets = new Map<string, Wallet>(), runs = new Map<string, string>();
@@ -52,8 +61,10 @@ function memoryStore(): Store {
   return {
     shared: false,
     members: async (room) => ({ ...members.get(room) }),
-    setMember: async (room, id, v) => { members.set(room, { ...members.get(room), [id]: v }); },
-    dropMember: async (room, id) => { delete members.get(room)?.[id]; },
+    setMembers: async (room, v) => { members.set(room, { ...members.get(room), ...v }); for (const id of Object.keys(v)) seats.set(id, Date.now()); },
+    dropMember: async (room, id) => { delete members.get(room)?.[id]; seats.delete(id); },
+    seat: async (id, max) => { if (count() >= max && !seats.has(id)) return false; seats.set(id, Date.now()); return true; },
+    seated: async () => count(),
     lead: async (room, owner) => { if (!locks.has(room)) locks.set(room, owner); return locks.get(room) === owner; },
     release: async (room, owner) => { if (locks.get(room) === owner) locks.delete(room); },
     publish: async (ch, m) => { for (const fn of subs.get(ch) ?? []) fn(m); },
@@ -88,6 +99,9 @@ function redisStore(url: string): Store {
   sub.on('message', (ch: string, m: string) => { for (const fn of subs.get(ch) ?? []) fn(m); });
   const LEAD = `local v = redis.call('get', KEYS[1])
     if not v or v == ARGV[1] then redis.call('set', KEYS[1], ARGV[1], 'PX', 3000) return 1 end return 0`;
+  const SEAT = `redis.call('zremrangebyscore', KEYS[1], 0, ARGV[2] - ARGV[4])
+    if redis.call('zcard', KEYS[1]) >= tonumber(ARGV[3]) and not redis.call('zscore', KEYS[1], ARGV[1]) then return 0 end
+    redis.call('zadd', KEYS[1], ARGV[2], ARGV[1]) return 1`;
   const RELEASE = `if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) end return 0`;
   const BUY = `if redis.call('sismember', KEYS[2], ARGV[1]) == 1 then return 1 end
     if tonumber(redis.call('hget', KEYS[1], 'coins') or '0') + ARGV[3] < tonumber(ARGV[2]) then return 0 end
@@ -96,8 +110,10 @@ function redisStore(url: string): Store {
   return {
     shared: true,
     members: (room) => redis.hgetall(`m:${room}`),
-    setMember: async (room, id, v) => { await redis.multi().hset(`m:${room}`, id, v).expire(`m:${room}`, 60).exec(); },
-    dropMember: async (room, id) => { await redis.hdel(`m:${room}`, id); },
+    setMembers: async (room, v) => { await redis.pipeline().hset(`m:${room}`, v).expire(`m:${room}`, 60).zadd('seats', ...Object.keys(v).flatMap((id) => [Date.now(), id])).exec(); },
+    dropMember: async (room, id) => { await redis.pipeline().hdel(`m:${room}`, id).zrem('seats', id).exec(); },
+    seat: async (id, max) => (await redis.eval(SEAT, 1, 'seats', id, Date.now(), max, STALE)) === 1,
+    seated: () => redis.zcount('seats', Date.now() - STALE, '+inf'),
     lead: async (room, owner) => (await redis.eval(LEAD, 1, `lock:${room}`, owner)) === 1,
     release: async (room, owner) => { await redis.eval(RELEASE, 1, `lock:${room}`, owner); },
     publish: async (ch, m) => { await redis.publish(ch, m); },

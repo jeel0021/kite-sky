@@ -16,8 +16,8 @@ type Hud = { me?: KiteView; foe?: KiteView; /** the best on this terrace, and al
 const LIVES = 4, CHALLENGE_TIME = 90;
 const LESSONS: Key[] = ['tutTap', 'tutDheel', 'tutSteer', 'tutCross', 'tutLoot'];
 
-export default function Game({ mode, save, t, onFinish, onExit, onAgain, onNext }: {
-  mode: Mode; save: Save; t: T; onFinish(r: Result): void; onExit(): void; onAgain(): void; onNext?: () => void;
+export default function Game({ mode, save, t, onFinish, onExit, onAgain, onAlone, onNext }: {
+  mode: Mode; save: Save; t: T; onFinish(r: Result): void; onExit(): void; onAgain(): void; onAlone(): void; onNext?: () => void;
 }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const input = useRef({ tugs: 0, pull: false, dheel: false, reel: 0 });
@@ -208,7 +208,7 @@ export default function Game({ mode, save, t, onFinish, onExit, onAgain, onNext 
       setLoading(0);
       await scene.load(show); if (gone) return;
       session = join();
-      while (!session.view?.flyers.some((f) => f.id === session.id)) { session.update(0); await new Promise((r) => setTimeout(r, 40)); if (gone) return session.close(); }
+      while (!session.view?.flyers.some((f) => f.id === session.id)) { session.update(0); const { status } = session; setHud((h) => (h.status === status ? h : { ...h, status })); await new Promise((r) => setTimeout(r, 40)); if (gone) return session.close(); }
       await scene.warm(session.view, session.id, show); if (gone) return;
       taunt.current = (n) => {
         const cue = say('taunt', undefined, n), { save: s } = props.current;
@@ -261,6 +261,7 @@ export default function Game({ mode, save, t, onFinish, onExit, onAgain, onNext 
     return `${location.origin}/?c=${c}`;
   };
 
+  const shut = mode.kind === 'online' && (hud.status === 'full' || hud.status === 'down');
   const bars = useBars(), me = hud.me, people = hud.people;
   const press = (act: (on: boolean) => void) => ({
     onPointerDown: (e: React.PointerEvent) => { e.preventDefault(); e.currentTarget.setPointerCapture(e.pointerId); act(true); },
@@ -339,10 +340,17 @@ export default function Game({ mode, save, t, onFinish, onExit, onAgain, onNext 
         </div>
       )}
 
-      {mode.kind === 'online' && hud.status !== 'live' && <div className="overlay pass"><p className="tipbox">{t(hud.ready ? 'offline' : 'connecting')}</p></div>}
+      {mode.kind === 'online' && hud.status !== 'live' && !shut && <div className="overlay pass"><p className="tipbox">{t(hud.ready ? 'offline' : 'connecting')}</p></div>}
       <div className={`curtain ${loading === null || noGl ? 'open' : ''}`} style={{ backgroundImage: `linear-gradient(#0b122233, #0b1222cc), url(/art/far-${terrace.style}.webp), url(/art/sky-${terrace.sky}.webp)` }}>
         <h2>{terrace.name}</h2><p>{terrace.city}</p><i><em style={{ transform: `scaleX(${loading ?? 1})` }} /></i><small>{t('loading')}</small>
       </div>
+      {shut && !noGl && (
+        <div className="overlay" role="alert"><div className="card result">
+          <h2>{t(hud.status === 'full' ? 'full1' : 'down1')}</h2>
+          <p>{t(hud.status === 'full' ? 'full2' : 'down2')}</p>
+          <div className="row"><button className="primary" onClick={onAlone}>{t('alone')}</button><button onClick={onExit}>{t('menu')}</button></div>
+        </div></div>
+      )}
       {noGl && <div className="overlay"><p>WebGL is not available in this browser.</p><button onClick={onExit}>{t('menu')}</button></div>}
       <div className="rotate"><svg viewBox="0 0 48 48"><rect x="15" y="6" width="18" height="34" rx="3" /><path d="M39 18a18 18 0 0 1-6 22M9 30A18 18 0 0 1 15 8" /></svg><p>{t('rotate')}</p></div>
 

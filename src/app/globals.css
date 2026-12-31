@@ -30,7 +30,7 @@ nav { display: flex; flex-direction: column; gap: 8px; }
 .terrace { display: flex; flex-direction: column; gap: 0; align-items: flex-start; text-align: left; min-height: 116px; justify-content: flex-end; padding: 10px 12px; border-radius: 12px; background-size: auto, auto 78%, cover; background-position: 0 0, 50% 100%, center; background-repeat: no-repeat, repeat-x, no-repeat; text-shadow: 0 1px 4px #000; }
 .terrace b { font-size: 14px; font-weight: 600; line-height: 1.3; }
 .stars { font-size: 13px !important; letter-spacing: 2px; } .stars i { font-style: normal; color: #ffffff40; } .stars i.on { color: var(--gold); } p.stars { font-size: 30px !important; }
-.warn { color: #fcd34d; margin-bottom: 10px; }
+.warn { color: #fcd34d; margin-bottom: 10px; } .crowd { margin-bottom: 10px; }
 .terrace span { font-size: 12px; color: #e4e4e7; font-weight: 400; }
 .terrace:hover:not(:disabled) { filter: brightness(1.15); border-color: #ffffff59; }
 .item { align-items: center; text-align: center; } .item b { font-weight: 600; } .item button { width: 100%; }

@@ -1,12 +1,13 @@
 // Where the sky comes from: a simulation in this tab, or the online terrace.
 import { TERRACES, type Terrace } from './data';
 import { addBot, addFlyer, applyInput, applyTo, createWorld, drainEvents, fly, kitePos, step, view, type Ev, type Flyer, type Input, type KiteView, type Profile, type View, type World } from './sim';
+import { unpacker } from './wire';
 
 /** What reaches us from other people besides kites: a soundboard button, or a place in today's top three. */
 export type Note = { type: 'taunt'; id: string; n: number } | { type: 'rank'; id: string; rank: number };
 export type Session = {
   id: string;
-  status: 'connecting' | 'live' | 'offline';
+  status: 'connecting' | 'live' | 'offline' | /** no place free; we keep asking */ 'full' | /** the server does not answer; we keep trying */ 'down';
   view: View | null;
   /** only for games in this tab */
   world?: World;
@@ -81,7 +82,7 @@ class Prediction {
 
 export function onlineSession(terrace: number, profile: Profile, secret: string): Session {
   const tab = Math.random().toString(36).slice(2, 10);
-  let ws: WebSocket, closed = false, delay = 500, events: (Ev | Note)[] = [];
+  let ws: WebSocket, closed = false, full = false, fails = 0, delay = 500, events: (Ev | Note)[] = [];
   let retry: ReturnType<typeof setTimeout>, renew: ReturnType<typeof setTimeout>, heard = 0;
   let shots: View[] = [], clock = 0; // `clock` is our estimate of the server's time
   const mine = new Prediction();
@@ -121,7 +122,7 @@ export function onlineSession(terrace: number, profile: Profile, secret: string)
   }
   /** Open a connection. A renewal keeps the old one until the new one has shown its first picture. */
   function connect(old?: WebSocket) {
-    const next = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/api/ws`);
+    const next = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/api/ws`), unpack = unpacker();
     if (!old) ws = next;
     heard = Date.now();
     next.onopen = () => next.send(JSON.stringify({ type: 'join', terrace: TERRACES[terrace].id, secret, tab, ...profile, design: { ...profile.design, photo: undefined } }));
@@ -130,15 +131,16 @@ export function onlineSession(terrace: number, profile: Profile, secret: string)
       if (next === ws || m.type === 'state') heard = Date.now();
       if (m.type === 'welcome') s.id = m.id;
       if ((m.type === 'taunt' || m.type === 'rank') && next === ws) events.push(m);
+      if (m.type === 'full') full = true; // the server closes the line after this
       if (m.type !== 'state') return;
       if (next !== ws) { if (!old) return; const was = ws; ws = next; was.onclose = null; was.onmessage = null; was.close(); }
-      const v = m.view as View;
+      const v = unpack(m);
       if (shots.length && v.t < shots.at(-1)!.t - 2) shots = [];
       shots.push(v);
       if (shots.length > 12) shots.shift();
       const me = v.flyers.find((f) => f.id === s.id);
       if (me) mine.correct(me, v.wind);
-      s.status = 'live'; delay = 500;
+      s.status = 'live'; delay = 500; fails = 0;
       events.push(...m.events);
     };
     next.onclose = () => { if (next === ws) again(); };
@@ -150,10 +152,10 @@ export function onlineSession(terrace: number, profile: Profile, secret: string)
     if (closed) return;
     const was = ws;
     was.onclose = was.onmessage = was.onopen = null; was.close();
-    s.status = 'offline';
+    s.status = full ? 'full' : ++fails > 3 ? 'down' : 'offline';
     clearTimeout(renew); clearTimeout(retry);
-    retry = setTimeout(connect, delay);
-    delay = Math.min(8000, delay * 2);
+    retry = setTimeout(connect, full ? 8000 + Math.random() * 4000 : delay); // not all at the same moment
+    if (full) full = false; else delay = Math.min(8000, delay * 2);
   }
   connect();
   const ping = setInterval(() => {

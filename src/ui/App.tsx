@@ -52,6 +52,15 @@ export default function App() {
   const secret = save.secret, playing = mode?.kind;
   useEffect(() => { if (!playing) void wallet(secret, 'get').then(heard); }, [secret, playing]);
 
+  const [crowd, setCrowd] = useState<{ playing: number; max: number } | null>(null);
+  useEffect(() => {
+    if (screen !== 'online' || playing) return;
+    let gone = false;
+    setCrowd(null);
+    void fetch('/api/online').then((r) => (r.ok ? r.json() : null)).then((c) => { if (!gone) setCrowd(c); }).catch(() => {}); // only a hint; the server decides at the door
+    return () => { gone = true; };
+  }, [screen, playing]);
+
   const start = (m: Mode) => {
     runId.current = undefined;
     if (m.kind === 'festival' || m.kind === 'challenge') void wallet(secret, 'start', { terrace: m.terrace }).then((w) => { runId.current = w?.run; });
@@ -84,6 +93,7 @@ export default function App() {
       <Game key={run} mode={mode} save={save} t={t} onFinish={finish}
         onExit={() => setMode(null)}
         onAgain={() => start(mode)}
+        onAlone={() => start({ kind: 'free', terrace: mode.terrace <= save.unlocked ? mode.terrace : 0 })}
         onNext={mode.kind === 'tutorial' ? () => start({ kind: 'festival', terrace: 0 }) : mode.kind === 'festival' && mode.terrace < TERRACES.length - 1 ? () => start({ kind: 'festival', terrace: mode.terrace + 1 }) : undefined} />
     );
   }
@@ -137,6 +147,7 @@ export default function App() {
           {screen === 'free' && <div className="chips" aria-label={t('wind')}>
             {([['windOwn', undefined], ['windCalm', 0.35], ['windLight', 0.6], ['windStrong', 1.5], ['windWild', 2.2]] as const).map(([k, v]) => <button key={k} className={wind === v ? 'primary' : ''} onClick={() => setWind(v)}>{t(k)}</button>)}
           </div>}
+          {screen === 'online' && crowd && <p className={crowd.playing >= crowd.max ? 'warn' : 'small crowd'} role="status">{crowd.playing >= crowd.max && `${t('full1')}: `}{t('crowd', { n: crowd.playing, m: crowd.max })}</p>}
           <div className="grid">
             {TERRACES.map((x) => {
               const locked = screen !== 'online' && x.id > save.unlocked;

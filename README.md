@@ -24,6 +24,10 @@ other, and leaderboard scores are lost when an instance stops.
 Redis use: a few commands per second for each busy terrace. Game pictures (15 a second) go through
 Redis only when a terrace's players are spread over more than one instance. Check your plan's limits.
 
+`MAX_ONLINE` (default 50) is how many people can play online together. Everybody after that is told the
+game is full and gets in when a place is free. Raise it together with the Vercel and Redis plans. The
+games against the computer run in the browser and have no limit.
+
 `npm run dev` uses `server.ts`. Vercel does not: it runs `src/app/api/ws/route.ts`. Plain `next dev`
 cannot upgrade WebSockets, so use `npm run dev`.
 
@@ -45,6 +49,7 @@ other players see its colours, pattern, sticker and checked text.
 | `src/game/sim.ts` | The whole game rules. No DOM. Runs in the browser and on the server |
 | `src/game/data.ts` | Kites, manjha, terraces |
 | `src/game/scene.ts` | three.js world |
+| `src/game/wire.ts` | What the server sends 15 times a second, packed small |
 | `src/game/env/` | The procedural town, its materials and light, seeded per terrace |
 | `src/game/env/heaven.ts` | The computed sky: air, sun, moon, stars and clouds that change shape. Painted a small piece at a time |
 | `src/game/env/backdrop.ts` | The still town, drawn once all the way round, with depth. This is what makes 120 fps possible |
