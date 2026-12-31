@@ -203,6 +203,7 @@ export function createHub(store: Store, instance: string, max = MAX_ONLINE) {
             if (!(await store.seat(id, max))) { ws.send('{"type":"full"}'); ws.close(1013); return; }
             const kite = kiteById(await owned(pid, String(m.kiteId)));
             const profile: Profile = { name: await nameFor(store, pid, m.name), kiteId: kite.id, manjhaId: manjhaById(await owned(pid, String(m.manjhaId))).id, design: cleanDesign(m.design, kite.design) };
+            if (profile.design?.text && (await store.quiet(pid))) profile.design.text = '';
             const key = await pickRoom(terrace, id);
             const r = await open(key, terrace);
             if (gone) { if (!r.clients.size) await shut(r); return; }

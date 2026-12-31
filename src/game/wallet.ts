@@ -3,7 +3,7 @@ import { KITES, MANJHAS } from './data';
 import type { Save } from './save';
 
 export type Wallet = { ok: boolean; run?: string; /** The name the server knows this player by. */ name?: string; earned: number; saved: boolean; coins: number; items: string[]; unlocked: number };
-export async function wallet(secret: string, op: 'get' | 'buy' | 'start' | 'finish', more: Record<string, unknown> = {}): Promise<Wallet | null> {
+export async function wallet(secret: string, op: 'get' | 'buy' | 'start' | 'finish' | 'report' | 'forget', more: Record<string, unknown> = {}): Promise<Wallet | null> {
   try {
     const r = await fetch('/api/wallet', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ secret, op, ...more }) });
     return r.ok ? await r.json() : null;

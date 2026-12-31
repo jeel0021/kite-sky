@@ -16,8 +16,8 @@ type Hud = { me?: KiteView; foe?: KiteView; /** the best on this terrace, and al
 const LIVES = 4, CHALLENGE_TIME = 90;
 const LESSONS: Key[] = ['tutTap', 'tutDheel', 'tutSteer', 'tutCross', 'tutLoot'];
 
-export default function Game({ mode, save, t, onFinish, onExit, onAgain, onAlone, onNext }: {
-  mode: Mode; save: Save; t: T; onFinish(r: Result): void; onExit(): void; onAgain(): void; onAlone(): void; onNext?: () => void;
+export default function Game({ mode, save, t, onFinish, onExit, onAgain, onAlone, onNext, onHide, onReport }: {
+  mode: Mode; save: Save; t: T; onFinish(r: Result): void; onExit(): void; onAgain(): void; onAlone(): void; onNext?: () => void; onHide(name: string, on: boolean): void; onReport(name: string): void;
 }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const input = useRef({ tugs: 0, pull: false, dheel: false, reel: 0 });
@@ -27,7 +27,7 @@ export default function Game({ mode, save, t, onFinish, onExit, onAgain, onAlone
   const [toast, setToast] = useState<{ text: string; big: boolean; rare?: boolean; rank?: number; id: number } | null>(null);
   const [said, setSaid] = useState<{ text: string; id: number } | null>(null); // what a neighbour just shouted
   const [board, setBoard] = useState(false), [resting, setResting] = useState(false);
-  const muted = useRef(new Set<string>()), taunt = useRef<(n: number) => void>(() => {});
+  const taunt = useRef<(n: number) => void>(() => {});
   const [lesson, setLesson] = useState(0);
   const [result, setResult] = useState<Result | null>(null);
   const [copied, setCopied] = useState(false);
@@ -110,6 +110,8 @@ export default function Game({ mode, save, t, onFinish, onExit, onAgain, onAlone
       const events = session.update(dt);
       const v = session.view;
       if (!v) return;
+      const people = v.flyers.filter((f) => !f.bot && f.id !== session.id), { hidden } = props.current.save;
+      if (people.some((f) => hidden.includes(f.name))) v.flyers = v.flyers.map((f) => (!f.bot && f.id !== session.id && hidden.includes(f.name) ? { ...f, name: props.current.t('player'), design: { ...f.design, text: '' } } : f));
       const me = v.flyers.find((f) => f.id === session.id);
       const { t } = props.current;
       const { at: ear, to: facing } = scene.ear();
@@ -117,7 +119,7 @@ export default function Game({ mode, save, t, onFinish, onExit, onAgain, onAlone
       for (const e of events) {
         if (e.type === 'taunt') {
           const who = v.flyers.find((f) => f.id === e.id);
-          if (!who || e.id === session.id || muted.current.has(e.id)) continue;
+          if (!who || e.id === session.id || people.some((f) => f.id === e.id && hidden.includes(f.name))) continue;
           const cue = say('taunt', { x: who.hx, y: who.hy + 1.6, z: who.hz }, e.n), line = cue?.caption ?? linesOf('taunt', props.current.save.lang)[e.n]?.[props.current.save.lang];
           if (line) setSaid({ id: now, text: `${who.name}: ${line}` });
           continue;
@@ -205,7 +207,7 @@ export default function Game({ mode, save, t, onFinish, onExit, onAgain, onAlone
         if (own && own.place > 5) top[4] = own;
         const dot = (p: { x: number; z: number }) => { const x = p.x - (me?.hx ?? 0), z = p.z - (me?.hz ?? 0), a = Math.atan2(x, -z) - scene.yaw, d = Math.min(1, Math.hypot(x, z) / 100); return { x: Math.sin(a) * d, y: -Math.cos(a) * d }; };
         const dots: Hud['dots'] = [...v.flyers.filter((f) => f.id !== session.id && !f.down).map((f) => ({ ...dot(f), c: f.design.a, kind: me?.contact && f.id === me.foe ? 'foe' as const : 'kite' as const })), ...v.loose.map((l) => ({ ...dot(l), c: '#fbbf24', kind: 'loose' as const }))];
-        setHud({ me, foe: me?.contact ? v.flyers.find((f) => f.id === me.foe) : undefined, top, dots, people: v.flyers.filter((f) => !f.bot && f.id !== session.id), status: session.status, left, ready: true, wind: v.wind });
+        setHud({ me, foe: me?.contact ? v.flyers.find((f) => f.id === me.foe) : undefined, top, dots, people, status: session.status, left, ready: true, wind: v.wind });
       }
     };
     // Nothing moves until everything is ready: the first picture the player sees is already smooth.
@@ -310,7 +312,10 @@ export default function Game({ mode, save, t, onFinish, onExit, onAgain, onAlone
           <button className="icon" aria-expanded={board} aria-label={t('soundboard')} disabled={resting && !board} onClick={() => setBoard(!board)}><svg viewBox="0 0 24 24"><path d="M4 9v6h3l5 4V5L7 9ZM16 9a4 4 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11" /></svg></button>
           {board && <div>
             {linesOf('taunt', save.lang).slice(0, 6).map((c, n) => <button key={c.file} disabled={resting} onClick={() => press6(n)}>{c[save.lang]}</button>)}
-            {people.length > 0 && <p>{t('muteWho')}{people.map((f) => <button key={f.id} aria-pressed={muted.current.has(f.id)} className={muted.current.has(f.id) ? 'off' : ''} onClick={() => { const m = muted.current; if (!m.delete(f.id)) m.add(f.id); setHud((h) => ({ ...h })); }}>{f.name}</button>)}</p>}
+            {people.length > 0 && <p>{t('hideWho')}{people.map((f) => { const off = save.hidden.includes(f.name); return <span key={f.id}>
+              <button aria-pressed={off} className={off ? 'off' : ''} onClick={() => onHide(f.name, !off)}>{f.name}</button>
+              <button onClick={() => { onReport(f.name); setBoard(false); setToast({ id: Date.now(), big: false, text: t('reported') }); }}>⚑ {t('report')}</button>
+            </span>; })}</p>}
           </div>}
         </div>
       )}

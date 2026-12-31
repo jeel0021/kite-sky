@@ -1,7 +1,7 @@
 // Coins, kites, manjha and unlocked terraces. The server decides; the browser only shows them.
 import { createHash, randomUUID } from 'node:crypto';
 import { KITES, MANJHAS, TERRACES } from '@/game/data';
-import { nameFor } from '@/server/names';
+import { nameFor, nameKey } from '@/server/names';
 import { shared } from '@/server/store';
 
 export const dynamic = 'force-dynamic';
@@ -25,6 +25,8 @@ export async function POST(req: Request) {
 
   let run: string | undefined, name: string | undefined, earned = 0, ok = true;
   if (m.op === 'get' && typeof m.name === 'string') name = await nameFor(store, pid, m.name);
+  if (m.op === 'forget') { await store.forget(pid); return Response.json({ ok: true }); }
+  if (m.op === 'report') { if (typeof m.name === 'string') await store.report(pid, nameKey(m.name.slice(0, 12))); return Response.json({ ok: true }); }
   if (m.op === 'buy') {
     const item = [...KITES, ...MANJHAS].find((x) => x.id === m.item);
     ok = !!item && (await store.buy(pid, item.id, item.price));

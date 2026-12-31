@@ -35,6 +35,12 @@ cannot upgrade WebSockets, so use `npm run dev`.
 
 There is no login. Each browser or phone keeps a secret key, and coins, unlocked terraces and places on the leaderboard belong to that key. A name has one owner (`src/server/names.ts`): when it is taken, the player gets it with a number. A name nobody uses for 90 days is free again.
 
+Three different players reporting a name take it away for a year (`Store.report`). “Delete my data” in Settings removes a player from the server (`Store.forget`) and from the browser. What is kept, and for how long, is written on `/privacy` (`src/app/privacy/page.tsx`): change both together.
+
+## Store submissions
+
+Read [the store release review and approval checklist](docs/STORE-RELEASE.md) before submitting Kite Sky to any store.
+
 ## Android app
 
 `android/` is a small app that opens the live game full screen, so game changes reach players without a new APK. The solo modes also open without internet once a round has been played.

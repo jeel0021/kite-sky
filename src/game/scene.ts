@@ -388,7 +388,7 @@ export class Scene {
     this.scene.add(group, line);
     let label: THREE.Sprite | undefined;
     if (!mine) { label = nameTag(f.name, f.design.a); this.scene.add(label); }
-    return { group, face, line, label, key: JSON.stringify([f.design, f.kiteId, f.manjhaId, mine]), pos: V(f.x, f.y, f.z), heading: f.heading, seen: true, hurt: 0, hook: { p: V(), way: V(), t: 0.5, far: 1, push: 0, k: 0, on: false, under: false }, body: { who: [...f.id].reduce((n, c) => (n * 31 + c.charCodeAt(0)) >>> 0, 7) % CAST, flip: false, cuts: f.cuts, glad: 0, hand: null } };
+    return { group, face, line, label, key: JSON.stringify([mine || f.name, f.design, f.kiteId, f.manjhaId, mine]), pos: V(f.x, f.y, f.z), heading: f.heading, seen: true, hurt: 0, hook: { p: V(), way: V(), t: 0.5, far: 1, push: 0, k: 0, on: false, under: false }, body: { who: [...f.id].reduce((n, c) => (n * 31 + c.charCodeAt(0)) >>> 0, 7) % CAST, flip: false, cuts: f.cuts, glad: 0, hand: null } };
   }
 
   private drop(...list: (THREE.Object3D | undefined)[]) {
@@ -490,7 +490,7 @@ export class Scene {
     for (const f of v.flyers) {
       const isMe = f.id === me;
       let o = this.kites.get(f.id);
-      const key = JSON.stringify([f.design, f.kiteId, f.manjhaId, isMe]);
+      const key = JSON.stringify([isMe || f.name, f.design, f.kiteId, f.manjhaId, isMe]);
       if (o && o.key !== key) { this.drop(o.group, o.line, o.label); o = undefined; }
       if (!o) this.kites.set(f.id, (o = this.newKite(f, isMe)));
       o.seen = true;

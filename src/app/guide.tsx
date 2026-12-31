@@ -71,7 +71,7 @@ export function Guide({ lang }: { lang: Text['lang'] }) {
       {t.parts.map(([title, lines]) => <section key={title}><h2>{title}</h2><ul>{lines.map((l) => <li key={l}>{l}</li>)}</ul></section>)}
       <section><h2>{t.cities}</h2><p>{cities.join(', ')}</p></section>
       <section><h2>{t.ask}</h2>{t.faq.map(([q, a]) => <div key={q}><h3>{q}</h3><p>{a}</p></div>)}</section>
-      <p><a href="/sounds">{t.sounds}</a></p>
+      <p><a href="/sounds">{t.sounds}</a> · <a href="/privacy">{{ en: 'Privacy and rules', hi: 'प्राइवेसी और नियम', gu: 'પ્રાઇવસી અને નિયમો' }[lang]}</a></p>
     </article></main>
   );
 }

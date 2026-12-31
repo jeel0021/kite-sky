@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { WebSocket, WebSocketServer } from 'ws';
+import { cleanText } from '../src/game/data';
 import { nameFor, nameKey } from '../src/server/names';
 import { climb, createHub, MAX_PLAYERS } from '../src/server/hub';
 import { unpacker } from '../src/game/wire';
@@ -95,6 +96,31 @@ assert.equal(await nameFor(store, p3, wish), wish, 'a name given up is free');
 const plain = [await nameFor(store, p1, ''), await nameFor(store, p2, 'Patangbaaz')];
 assert.ok(plain.every((n) => /^Patang\d+$/.test(n)) && plain[0] !== plain[1], 'no name typed: still told apart');
 assert.equal(await nameFor(store, p1, 'રવિ'), 'રવિ');
+
+// Bad words, also dressed up; real names stay.
+for (const bad of ['FuCk', 'b1tch', 'ch u t i y a', 'मादरचोद', 'ભોસડી']) assert.equal(cleanText(bad), '', bad);
+for (const good of ['Gandhi', 'Nazia', 'Pornima', 'Chodhari', 'લંડન', 'लंडन', 'રવિ', 'Asha 5']) assert.equal(cleanText(good), good);
+
+// Three different players have to report a name; then it is gone, for its owner and for everybody.
+{
+  const [bad, r1, r2, r3] = [who(11), who(12), who(13), who(14)], rude = `X${Date.now() % 1e6}`, key = nameKey(rude);
+  assert.equal(await nameFor(store, bad, rude), rude);
+  await store.addScore(bad, rude, 4, 5e8);
+  for (const by of [bad, r1, r1, r1, r2]) await store.report(by, key);
+  assert.equal(await nameFor(store, bad, rude), rude, 'one player cannot do it alone');
+  assert.equal(await store.quiet(bad), false);
+  await store.report(r3, key);
+  assert.notEqual(await nameFor(store, bad, rude), rude); assert.notEqual(await nameFor(store, r1, rude), rude);
+  assert.equal(await store.quiet(bad), true);
+  assert.equal((await store.top('today', 4))[0].name, 'Patang', 'off the board too');
+  // Delete my data.
+  await store.pay(bad, 500); await store.unlock(bad, 3);
+  const mine = await nameFor(store, bad, `${rude}ok`);
+  await store.forget(bad);
+  assert.deepEqual(await store.wallet(bad), { coins: 50, items: ['gulab', 'gulabi'], unlocked: 0 });
+  for (const r of ['today', 'week', 'all'] as const) for (const t of [4, null]) assert.ok(!(await store.top(r, t)).some((x) => x.points >= 5e8), 'no scores left');
+  assert.equal(await nameFor(store, r2, mine), mine, 'the name is free');
+}
 
 // Places on a board.
 await store.addScore('p1', 'One', 1, 300); await store.addScore('p2', 'Two', 1, 200);

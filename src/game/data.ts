@@ -67,10 +67,12 @@ export const kiteById = (id: string) => KITES.find((x) => x.id === id) ?? KITES[
 export const manjhaById = (id: string) => MANJHAS.find((x) => x.id === id) ?? MANJHAS[0];
 
 const COLOR = /^#[0-9a-fA-F]{6}$/;
-const BLOCKED = /(fuck|shit|bitch|chutiy|bhosd|madarc|behenc|gandu|randi|nigg)/i;
+// Real names stay possible: that is why some short words are left to the players' reports.
+const BLOCKED = /(fuck|fuk|shit|bitch|chutiy|chutia|bhosd|bosdi|madarc|behenc|bhenc|benchod|gandu|gaand|randi|lauda|harami|nigg|cunt|pussy|slut|whore|fagg|porno|hitler|चूत|चुत|भोसड|मादरच|बहनच|भेनच|गांड|गाँड|रंडी|लौड|लंड(?!न)|ચૂત|ચુત|ભોસડ|માદરચ|બહેનચ|ભેનચ|ગાંડુ|રંડી|લોડો)/;
+const LEET: Record<string, string> = { 0: 'o', 1: 'i', 3: 'e', 4: 'a', 5: 's', 7: 't', '@': 'a', $: 's', '!': 'i' };
 export const cleanText = (s: unknown, max = 12) => {
   const t = String(s ?? '').replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, max);
-  return BLOCKED.test(t.replace(/[^a-z]/gi, '')) ? '' : t;
+  return BLOCKED.test(t.toLowerCase().replace(/[013457@$!]/g, (c) => LEET[c]).replace(/[^\p{L}\p{M}]/gu, '')) ? '' : t;
 };
 /** Accept a design from another player. Photos are never accepted, they stay on the owner's device. */
 export const cleanDesign = (x: unknown, fallback: Design): Design => {

@@ -6,12 +6,12 @@ import type { Quality } from './scene';
 export type Lang = 'en' | 'hi' | 'gu';
 export type Save = {
   name: string; coins: number; unlocked: number; kites: string[]; manjhas: string[]; kite: string; manjha: string;
-  designs: Record<string, Design>; lang: Lang; swap: boolean; /** 0 to 1 */ musicVol: number; fxVol: number; voiceVol: number; memeMode: MemeMode; haptics: boolean; quality: Quality; tutored: boolean; stars: Record<number, number>; secret: string;
+  designs: Record<string, Design>; lang: Lang; swap: boolean; /** 0 to 1 */ musicVol: number; fxVol: number; voiceVol: number; memeMode: MemeMode; haptics: boolean; quality: Quality; tutored: boolean; /** the rules for playing with others */ agreed: boolean; /** names this player does not want to see */ hidden: string[]; stars: Record<number, number>; secret: string;
 };
 
 const fresh = (): Save => ({
   name: '', coins: 50, unlocked: 0, kites: ['gulab'], manjhas: ['gulabi'], kite: 'gulab', manjha: 'gulabi',
-  designs: {}, lang: 'en', swap: false, musicVol: 0.7, fxVol: 1, voiceVol: 1, memeMode: 'full', haptics: true, quality: 'auto', tutored: false, stars: {}, secret: Math.random().toString(36).slice(2) + Date.now().toString(36),
+  designs: {}, lang: 'en', swap: false, musicVol: 0.7, fxVol: 1, voiceVol: 1, memeMode: 'full', haptics: true, quality: 'auto', tutored: false, agreed: false, hidden: [], stars: {}, secret: Math.random().toString(36).slice(2) + Date.now().toString(36),
 });
 
 const KEY = 'manjha-sky';
@@ -26,6 +26,11 @@ export function loadSave(): Save {
 }
 export function storeSave(s: Save) {
   try { localStorage.setItem(KEY, JSON.stringify(s)); } catch { /* private window: play without saving */ }
+}
+/** Nothing about the player stays in this browser: not the save, and not the copy of the game for playing offline. */
+export async function eraseAll() {
+  localStorage.removeItem(KEY);
+  if ('caches' in window) for (const name of await caches.keys()) await caches.delete(name);
 }
 export const designOf = (s: Save, kiteId = s.kite): Design => s.designs[kiteId] ?? KITES.find((k) => k.id === kiteId)!.design;
 

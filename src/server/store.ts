@@ -2,6 +2,7 @@
 // With REDIS_URL set it lives in Redis. Without it, it lives in this process, which is enough for local play.
 import { randomUUID } from 'node:crypto';
 import Redis from 'ioredis';
+import { TERRACES } from '../game/data';
 
 export type Range = 'today' | 'week' | 'all';
 export type Score = { name: string; points: number };
@@ -31,6 +32,12 @@ export interface Store {
   place(pid: string, range: Range, terrace: number | null): Promise<{ rank: number; of: number }>;
   /** Take or keep a name; a player has one at a time. False when somebody else has it. Unused for 90 days, it is free again. */
   claim(pid: string, key: string): Promise<boolean>;
+  /** Somebody finds this name offensive. When enough different players do, its owner loses it and nobody can take it again. */
+  report(by: string, key: string): Promise<void>;
+  /** A player who lost a name that way: their kite carries no text either. */
+  quiet(pid: string): Promise<boolean>;
+  /** Everything kept about this player goes: name, coins, purchases, terraces and places on the boards. */
+  forget(pid: string): Promise<void>;
   wallet(pid: string): Promise<Wallet>;
   pay(pid: string, coins: number): Promise<void>;
   /** False when there are not enough coins. */
@@ -43,7 +50,7 @@ export interface Store {
 
 /** Somebody not heard of for this long is gone, and their seat is free. */
 export const STALE = 8000;
-const NAME_KEPT = 90 * 86400;
+const NAME_KEPT = 90 * 86400, BANNED = 365 * 86400, REPORTS = 3;
 const DAY = 86_400_000, IST = 19_800_000;
 /** Board keys follow India time; a week starts on Monday. */
 export function boardKey(range: Range, terrace: number | null, now = Date.now()) {
@@ -54,6 +61,10 @@ export function boardKey(range: Range, terrace: number | null, now = Date.now())
 const scoreKeys = (terrace: number) =>
   (['today', 'week', 'all'] as Range[]).flatMap((r) => [{ key: boardKey(r, terrace), ttl: r }, { key: boardKey(r, null), ttl: r }]);
 
+/** Every board a player can still be on. */
+const allBoards = (now = Date.now()) => [null, ...TERRACES.map((t) => t.id)].flatMap((t) =>
+  [boardKey('all', t), ...[0, 1, 2].map((d) => boardKey('today', t, now - d * DAY)), ...[0, 7, 14].map((d) => boardKey('week', t, now - d * DAY))]);
+
 function memoryStore(): Store {
   const seats = new Map<string, number>(), count = () => { for (const [id, at] of seats) if (Date.now() - at >= STALE) seats.delete(id); return seats.size; };
   const members = new Map<string, Record<string, string>>(), locks = new Map<string, string>();
@@ -61,6 +72,7 @@ function memoryStore(): Store {
   const wallets = new Map<string, Wallet>(), runs = new Map<string, string>();
   const open = (pid: string) => { let w = wallets.get(pid); if (!w) wallets.set(pid, (w = { coins: FIRST_COINS, items: [...FREE_ITEMS], unlocked: 0 })); return w; };
   const boards = new Map<string, Map<string, number>>(), names = new Map<string, string>(), owners = new Map<string, string>();
+  const reports = new Map<string, Set<string>>(), banned = new Set<string>(), hushed = new Set<string>();
   return {
     shared: false,
     members: async (room) => ({ ...members.get(room) }),
@@ -84,7 +96,17 @@ function memoryStore(): Store {
     top: async (range, terrace) =>
       [...(boards.get(boardKey(range, terrace)) ?? [])].sort((a, b) => b[1] - a[1]).slice(0, 20).map(([pid, points]) => ({ name: names.get(pid)!, points })),
     place: async (pid, range, terrace) => { const b = boards.get(boardKey(range, terrace)) ?? new Map<string, number>(), mine = b.get(pid) ?? 0; return { rank: 1 + [...b.values()].filter((v) => v > mine).length, of: b.size }; },
-    claim: async (pid, key) => { if ((owners.get(key) ?? pid) !== pid) return false; for (const [k, who] of owners) if (who === pid && k !== key) owners.delete(k); owners.set(key, pid); return true; },
+    claim: async (pid, key) => { if (banned.has(key) || (owners.get(key) ?? pid) !== pid) return false; for (const [k, who] of owners) if (who === pid && k !== key) owners.delete(k); owners.set(key, pid); return true; },
+    report: async (by, key) => {
+      const who = owners.get(key), all = reports.get(key) ?? new Set();
+      if (!who || who === by) return;
+      reports.set(key, all.add(by));
+      if (all.size < REPORTS) return;
+      banned.add(key); hushed.add(who); owners.delete(key); reports.delete(key);
+      if (names.has(who)) names.set(who, 'Patang');
+    },
+    quiet: async (pid) => hushed.has(pid),
+    forget: async (pid) => { wallets.delete(pid); names.delete(pid); for (const [k, who] of owners) if (who === pid) owners.delete(k); for (const b of boards.values()) b.delete(pid); },
     wallet: async (pid) => structuredClone(open(pid)),
     pay: async (pid, coins) => { open(pid).coins += Math.round(coins); },
     buy: async (pid, item, price) => { const w = open(pid); if (w.items.includes(item)) return true; if (w.coins < price) return false; w.coins -= price; w.items.push(item); return true; },
@@ -106,7 +128,7 @@ function redisStore(url: string): Store {
   const SEAT = `redis.call('zremrangebyscore', KEYS[1], 0, ARGV[2] - ARGV[4])
     if redis.call('zcard', KEYS[1]) >= tonumber(ARGV[3]) and not redis.call('zscore', KEYS[1], ARGV[1]) then return 0 end
     redis.call('zadd', KEYS[1], ARGV[2], ARGV[1]) return 1`;
-  const CLAIM = `local who = redis.call('get', KEYS[1])
+  const CLAIM = `if redis.call('exists', KEYS[2]) == 1 then return 0 end local who = redis.call('get', KEYS[1])
     if who and who ~= ARGV[1] then return 0 end
     redis.call('set', KEYS[1], ARGV[1], 'EX', ARGV[2]) return 1`;
   const RELEASE = `if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) end return 0`;
@@ -149,11 +171,29 @@ function redisStore(url: string): Store {
     },
     place: async (pid, range, terrace) => { const key = boardKey(range, terrace), [rank, of] = await Promise.all([redis.zrevrank(key, pid), redis.zcard(key)]); return { rank: (rank ?? of) + 1, of }; },
     claim: async (pid, key) => {
-      if ((await redis.eval(CLAIM, 1, `name:${key}`, pid, NAME_KEPT)) !== 1) return false;
+      if ((await redis.eval(CLAIM, 2, `name:${key}`, `ban:${key}`, pid, NAME_KEPT)) !== 1) return false;
       const old = await redis.getset(`named:${pid}`, key);
       await redis.expire(`named:${pid}`, NAME_KEPT);
       if (old && old !== key) await redis.eval(RELEASE, 1, `name:${old}`, pid);
       return true;
+    },
+    report: async (by, key) => {
+      const who = await redis.get(`name:${key}`), box = `rep:${key}`;
+      if (!who || who === by) return;
+      await redis.pipeline().sadd(box, by).expire(box, NAME_KEPT).exec();
+      if ((await redis.scard(box)) < REPORTS) return;
+      const tx = redis.multi().set(`ban:${key}`, 1, 'EX', BANNED).set(`quiet:${who}`, 1, 'EX', BANNED).del(`name:${key}`, `named:${who}`, box);
+      if (await redis.hexists('board:names', who)) tx.hset('board:names', who, 'Patang');
+      await tx.exec();
+    },
+    quiet: async (pid) => (await redis.exists(`quiet:${pid}`)) === 1,
+    forget: async (pid) => {
+      const key = await redis.get(`named:${pid}`);
+      if (key) await redis.eval(RELEASE, 1, `name:${key}`, pid);
+      const tx = redis.multi().del(`w:${pid}`, `wi:${pid}`, `named:${pid}`).hdel('board:names', pid);
+      for (const b of allBoards()) tx.zrem(b, pid);
+      const done = await tx.exec();
+      if (!done || done.some(([e]) => e)) throw new Error('not everything could be deleted');
     },
     wallet: async (pid) => {
       const [h, items] = await Promise.all([redis.hgetall(`w:${pid}`), redis.smembers(`wi:${pid}`)]);

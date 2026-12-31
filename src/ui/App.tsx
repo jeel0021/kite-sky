@@ -3,7 +3,7 @@ import dynamic from 'next/dynamic';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { KITES, MANJHAS, artOf, PATTERNS, STICKERS, TERRACES, cleanText, cleanDesign, kiteById, manjhaById, type Design, type Pattern } from '@/game/data';
 import { translator, type Key } from '@/game/i18n';
-import { designOf, levelsOf, loadSave, storeSave, type Save } from '@/game/save';
+import { designOf, eraseAll, levelsOf, loadSave, storeSave, type Save } from '@/game/save';
 import { paintKite } from '@/game/textures';
 import { fromServer, wallet, type Wallet } from '@/game/wallet';
 import { initAudio, setLevels, setTheme } from '@/game/audio';
@@ -123,9 +123,20 @@ export default function App() {
     if (s.coins >= item.price) update({ ...use, coins: s.coins - item.price, [kite ? 'kites' : 'manjhas']: [...list, item.id] });
   };
 
+  const hide = (name: string, on: boolean) => update((s) => ({ hidden: on ? [...s.hidden.filter((n) => n !== name), name].slice(-200) : s.hidden.filter((n) => n !== name) }));
+  const report = (name: string) => { hide(name, true); void wallet(secret, 'report', { name }); };
+  const [erase, setErase] = useState<'' | 'ask' | 'busy' | 'failed'>('');
+  const forget = async () => {
+    setErase('busy');
+    // The server first: without the key in this browser nobody could ask for it any more.
+    if (!(await wallet(secret, 'forget'))?.ok) return setErase('failed');
+    await eraseAll().catch(() => {});
+    location.replace('/');
+  };
+
   if (mode) {
     return (
-      <Game key={run} mode={mode} save={save} t={t} onFinish={finish}
+      <Game onHide={hide} onReport={report} key={run} mode={mode} save={save} t={t} onFinish={finish}
         onExit={() => setMode(null)}
         onAgain={() => start(mode)}
         onAlone={() => start({ kind: 'free', terrace: mode.terrace <= save.unlocked ? mode.terrace : 0 })}
@@ -184,6 +195,10 @@ export default function App() {
           {screen === 'free' && <div className="chips" aria-label={t('wind')}>
             {([['windOwn', undefined], ['windCalm', 0.35], ['windLight', 0.6], ['windStrong', 1.5], ['windWild', 2.2]] as const).map(([k, v]) => <button key={k} className={wind === v ? 'primary' : ''} onClick={() => setWind(v)}>{t(k)}</button>)}
           </div>}
+          {screen === 'online' && !save.agreed ? <div className="card rules">
+            <h3>{t('rulesTitle')}</h3><p>{t('rules')}</p>
+            <div className="row"><button className="primary" onClick={() => update({ agreed: true })}>{t('agree')}</button><a className="button" href="/privacy">{t('privacy')}</a></div>
+          </div> : <>
           {screen === 'online' && crowd && <p className={crowd.playing >= crowd.max ? 'warn' : 'small crowd'} role="status">{crowd.playing >= crowd.max && `${t('full1')}: `}{t('crowd', { n: crowd.playing, m: crowd.max })}</p>}
           <div className="grid">
             {TERRACES.map((x) => {
@@ -197,7 +212,7 @@ export default function App() {
                 </button>
               );
             })}
-          </div>
+          </div></>}
         </section>
       )}
 
@@ -228,7 +243,7 @@ export default function App() {
       )}
 
       {screen === 'design' && <section className="panel">{head('design')}<Designer save={save} update={update} t={t} /></section>}
-      {screen === 'board' && <section className="panel">{head('board')}<Board t={t} secret={secret} /></section>}
+      {screen === 'board' && <section className="panel">{head('board')}<Board t={t} secret={secret} hidden={save.hidden} onReport={report} /></section>}
       {screen === 'more' && (
         <section className="panel">
           {head('more')}
@@ -269,6 +284,11 @@ export default function App() {
           {bars === 'home' ? <p className="small">{t('addHome')}</p> : <button onClick={toggleFull}>{t('full')}</button>}
           <p className="small">{t('keys')}</p>
           <a className="button" href="/sounds">♪ {t('allSounds')}</a>
+          <a className="button" href="/privacy">{t('privacy')}</a>
+          {!erase ? <button onClick={() => setErase('ask')}>{t('forget')}</button> : <div className="card rules" role="alert">
+            <p>{t(erase === 'failed' ? 'forgetNo' : 'forgetAsk')}</p>
+            <div className="row"><button disabled={erase === 'busy'} onClick={() => void forget()}>{t('forget')}</button><button className="primary" disabled={erase === 'busy'} onClick={() => setErase('')}>{t('back')}</button></div>
+          </div>}
           <p className="small">{t('credits')}</p>
         </section>
       )}
@@ -329,7 +349,7 @@ function Designer({ save, update, t }: { save: Save; update: (p: Partial<Save>) 
   );
 }
 
-function Board({ t, secret }: { t: T; secret: string }) {
+function Board({ t, secret, hidden, onReport }: { t: T; secret: string; hidden: string[]; onReport: (name: string) => void }) {
   const [range, setRange] = useState<'today' | 'week' | 'all'>('today');
   const [terrace, setTerrace] = useState('');
   const [data, setData] = useState<{ rows: { name: string; points: number }[]; me?: { rank: number; of: number } | null; saved: boolean } | null>(null);
@@ -352,7 +372,7 @@ function Board({ t, secret }: { t: T; secret: string }) {
           {TERRACES.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
         </select>
       </div>
-      {!data ? <p>…</p> : data.rows.length ? <ol>{data.rows.map((r, i) => <li key={i} className={data.me?.rank === i + 1 ? 'me' : ''}><i>{i + 1}</i><span>{r.name}</span><b>{r.points}</b></li>)}</ol> : <p>{t('empty')}</p>}
+      {!data ? <p>…</p> : data.rows.length ? <ol>{data.rows.map((r, i) => <li key={i} className={data.me?.rank === i + 1 ? 'me' : ''}><i>{i + 1}</i><span>{hidden.includes(r.name) && data.me?.rank !== i + 1 ? t('player') : r.name}</span><b>{r.points}</b>{data.me?.rank !== i + 1 && !hidden.includes(r.name) && <button className="ghost flag" aria-label={`${t('report')}: ${r.name}`} title={t('report')} onClick={() => onReport(r.name)}>⚑</button>}</li>)}</ol> : <p>{t('empty')}</p>}
       {data?.me && <p className="small">{t('yourPlace', { n: data.me.rank, m: data.me.of })}</p>}
       {data && !data.saved && <p className="small warn">{t('tempBoard')}</p>}
     </div>
