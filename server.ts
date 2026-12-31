@@ -22,4 +22,4 @@ server.on('upgrade', (req, socket, head) => {
   if (new URL(req.url ?? '/', 'http://x').pathname === '/api/ws') wss.handleUpgrade(req, socket, head, (ws) => hub.connect(ws));
   else nextSide.emit('upgrade', req, socket, head);
 });
-server.listen(port, () => console.log(`Manjha Sky on http://localhost:${port}`));
+server.listen(port, () => console.log(`Kite Sky on http://localhost:${port}`));

@@ -18,6 +18,7 @@ export type Session = {
   close(): void;
 };
 
+const STEP = 1 / 120;
 export function localSession(terrace: Terrace, profile: Profile, o: { seed: number; bots: number; skill?: number; rival?: Profile }): Session {
   const world = createWorld(terrace, o.seed);
   addFlyer(world, 'me', profile);
@@ -29,7 +30,7 @@ export function localSession(terrace: Terrace, profile: Profile, o: { seed: numb
     send: (input) => applyInput(world, 'me', input),
     update(dt) {
       acc = Math.min(0.25, acc + dt);
-      while (acc >= 1 / 60) { step(world, 1 / 60); acc -= 1 / 60; }
+      while (acc >= STEP) { step(world, STEP); acc -= STEP; } // small steps, so that a 120 Hz screen has something new to show every time
       s.view = view(world);
       return drainEvents(world);
     },

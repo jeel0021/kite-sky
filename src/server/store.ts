@@ -149,6 +149,6 @@ export function redisAddress(env: Record<string, string | undefined>) {
 const g = globalThis as { __manjha?: { store: Store; instance: string } };
 export function shared() {
   const url = redisAddress(process.env);
-  if (!url && !g.__manjha) console.warn('Manjha Sky: REDIS_URL or KV_URL is not set. Scores and coins are NOT saved, and players on different server instances cannot meet.');
+  if (!url && !g.__manjha) console.warn('Kite Sky: REDIS_URL or KV_URL is not set. Scores and coins are NOT saved, and players on different server instances cannot meet.');
   return (g.__manjha ??= { store: url ? redisStore(url) : memoryStore(), instance: randomUUID().slice(0, 8) });
 }

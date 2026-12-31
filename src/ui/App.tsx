@@ -101,7 +101,7 @@ export default function App() {
       {screen === 'home' && (
         <section className="home">
           <div className="hero">
-            <h1>Manjha<br />Sky</h1>
+            <h1>Kite<br />Sky</h1>
             <p>{t('tagline')}</p>
             <input value={save.name} maxLength={12} placeholder={t('name')} aria-label={t('name')} onChange={(e) => update({ name: e.target.value })} />
             <p className="small">{t('help')} <a href={{ en: '/how-to-play', hi: '/hi', gu: '/gu' }[save.lang]}>{t('guide')}</a></p>

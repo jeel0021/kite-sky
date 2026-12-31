@@ -19,8 +19,8 @@ export type Loose = { id: number; x: number; y: number; z: number; t: number; de
 export type Ev =
   | { type: 'cut'; by: string; victim: string; byName: string; victimName: string; at: Vec }
   | { type: 'loot'; by: string; byName: string; owner: string; cutter: string; at: Vec };
-/** Two lines sawing at each other, and where on the line of `a`. */
-export type Contact = Vec & { a: string; b: string };
+/** Two lines sawing at each other, and where on the line of `a`. `over` is whose line lies on top: the one nearer to the eye when they met. It stays on top until they part. */
+export type Contact = Vec & { a: string; b: string; over: string };
 /** Sideways push, and strength (1 is about 5 m/s). */
 export type Wind = { x: number; s: number };
 export type World = {
@@ -302,7 +302,7 @@ export function step(w: World, dt: number) {
     fly(f, wind, dt);
   }
 
-  w.contacts = [];
+  const before = w.contacts; w.contacts = [];
   const touching = new Set<Flyer>();
   for (let i = 0; i < flyers.length; i++) {
     for (let j = i + 1; j < flyers.length; j++) {
@@ -316,7 +316,9 @@ export function step(w: World, dt: number) {
       }
       if (!hit) continue;
       const by = !a.bot || b.bot ? a : b, at = lerp3(lineStart(by, by === a ? b : a), kitePos(by), by === a ? hit[0] : hit[1]);
-      w.contacts.push({ a: a.id, b: b.id, ...at });
+      const eye = eyeOf(a, b), deep = (f: Flyer, o: Flyer, t: number) => size(from(lerp3(lineStart(f, o), kitePos(f), t), eye));
+      const over = before.find((c) => c.a === a.id && c.b === b.id)?.over ?? (deep(a, b, hit[0]) <= deep(b, a, hit[1]) ? a.id : b.id);
+      w.contacts.push({ a: a.id, b: b.id, over, ...at });
       touching.add(a); touching.add(b);
       if (a.foe !== b.id) { a.foe = b.id; a.held = 0; }
       if (b.foe !== a.id) { b.foe = a.id; b.held = 0; }
@@ -387,6 +389,6 @@ export function view(w: World): View {
       };
     }),
     loose: w.loose.map((k) => ({ id: k.id, x: r(k.x), y: r(k.y), z: r(k.z), t: r(k.t), out: r(k.out ?? 0), design: k.design })),
-    contacts: w.contacts.map((c) => ({ a: c.a, b: c.b, x: r(c.x), y: r(c.y), z: r(c.z) })),
+    contacts: w.contacts.map((c) => ({ a: c.a, b: c.b, over: c.over, x: r(c.x), y: r(c.y), z: r(c.z) })),
   };
 }

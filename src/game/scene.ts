@@ -4,6 +4,7 @@ import type { Terrace } from './data';
 import { kiteById, manjhaById } from './data';
 import { EYE, gaze, HAND, mulberry, nearest, round, sight, type KiteView, type Vec, type View } from './sim';
 import { buildCity } from './env/city';
+import { Backdrop, STILL } from './env/backdrop';
 import type { Kind } from './env/batch';
 import { loadTexture, loads, makeMaterials, settled, type MaterialName, type Tier } from './env/materials';
 import { placeProps } from './env/props';
@@ -12,7 +13,7 @@ import { KiteFactory } from './kites';
 import { CAST, People, POSE } from './people';
 import { Thread } from './thread';
 
-type KiteObj = { group: THREE.Group; face: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>; line: Thread; label?: THREE.Sprite; key: string; pos: THREE.Vector3; heading: number; seen: boolean; hurt: number; /** where another line saws on this one: how far along, and how firmly we draw it */ hook: { p: THREE.Vector3; t: number; k: number; on: boolean }; /** the body that flies it */ body: { who: number; flip: boolean; cuts: number; glad: number; hand: THREE.Vector3 | null } };
+type KiteObj = { group: THREE.Group; face: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>; line: Thread; label?: THREE.Sprite; key: string; pos: THREE.Vector3; heading: number; seen: boolean; hurt: number; /** where another line saws on this one: how far along, how firmly we draw it, and whether it is the lower of the two */ hook: { p: THREE.Vector3; way: THREE.Vector3; t: number; far: number; push: number; k: number; on: boolean; under: boolean }; /** the body that flies it */ body: { who: number; flip: boolean; cuts: number; glad: number; hand: THREE.Vector3 | null } };
 type LooseObj = { face: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>; line: Thread; ring: THREE.Sprite; pos: THREE.Vector3; trail: THREE.Vector3[] };
 export type Quality = 'auto' | Tier;
 
@@ -83,7 +84,9 @@ export class Scene {
   private tailAt = new THREE.Vector2(...GRIPS.hold.tail);
   private gripTo = new THREE.Vector2();
   private dye = { value: new THREE.Color('#ff2f92') };
-  private behind: THREE.Object3D[] = []; // the half of the town at our back
+  /** Everything that never moves. In play it is one ready-made picture all round. */
+  private town = new THREE.Group();
+  private back!: Backdrop;
   private look = { yaw: 0, pitch: 0 };
   private shake = 0;
   private time = 0;
@@ -99,8 +102,9 @@ export class Scene {
   constructor(private canvas: HTMLCanvasElement, private terrace: Terrace, quality: Quality = 'auto', private fixed = quality !== 'auto') {
     this.tier = quality === 'auto' ? guessTier() : quality;
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-    this.pixel = Math.min(window.devicePixelRatio, this.tier === 'high' ? 2 : this.tier === 'medium' ? 1.5 : 1.15);
+    this.pixel = Math.min(window.devicePixelRatio, this.tier === 'high' ? 2 : this.tier === 'medium' ? 1.75 : 1.4);
     this.renderer.setPixelRatio(this.pixel);
+    canvas.addEventListener('webglcontextrestored', this.restore); // after three.js itself has recovered
   }
 
   /**
@@ -112,6 +116,10 @@ export class Scene {
       loads.onProgress = (_, done, total) => { if (!this.disposed) progress((done / total) * 0.8); };
       const t = this.terrace, alive = () => !this.disposed, rand = mulberry(t.id * 31 + 7), night = t.sky === 'night';
       this.sky = new SkyDome(this.scene, this.renderer, t.sky, t.style, t.id * 13 + 1, this.tier, alive);
+      this.town.add(this.sky.skyline); this.scene.add(this.town);
+      this.back = new Backdrop(this.renderer, this.scene, this.sky.heaven.uniforms);
+      this.camera.layers.enable(STILL);
+      const painting = this.sky.heaven.begin(this.breath, alive); // goes on while the pictures and models come in
       const m = this.sky.mood, tint = new THREE.Color(m.tint), haze = new THREE.Color(m.haze), sun = new THREE.Color(m.sun);
       Thread.sun.value.copy(sun); Thread.haze.value.copy(haze); Thread.fog.value = m.fog * 0.6;
       this.factory = new KiteFactory({ sun: sun.clone().multiplyScalar(night ? 0.35 : 1), sunDir: this.sky.sunDir, sky: tint.clone().multiplyScalar(night ? 0.95 : 1), haze, fog: m.fog * 0.55, glow: night ? 0.25 : 0 }, alive);
@@ -133,7 +141,7 @@ export class Scene {
       this.nose.renderOrder = 4;
       this.scene.add(this.sparks, this.nose, this.camera);
       this.resize();
-      await settled(5000);
+      await Promise.all([painting, settled(5000)]);
     });
   }
 
@@ -151,13 +159,20 @@ export class Scene {
       this.sky.lightFromSky();
       await rest(); if (this.disposed) return;
       await Promise.race([this.renderer.compileAsync(this.scene, this.camera), new Promise((r) => setTimeout(r, 8000))]); if (this.disposed) return;
-      progress(0.95);
+      progress(0.92);
       this.draw(); // also draws the shadows, once
       await rest(); if (this.disposed) return;
+      this.sharpen();
+      while (this.back.update()) { await this.breath(); if (this.disposed) return; }
+      this.ownLayers();
+      loads.onLoad = ((was) => () => { was?.(); if (!this.disposed) { this.renderer.shadowMap.needsUpdate = true; this.back.refresh(); } })(loads.onLoad); // a picture that comes late
+      progress(0.97);
+      await rest(); if (this.disposed) return;
+      this.hertz = await this.rate(); if (this.disposed) return;
       const least = Math.min(this.pixel, 1); // below one dot per screen point the kites turn to mush
       this.cost();
       if (!this.fixed) for (let i = 0; i < 3; i++) {
-        const goal = 12.5, ms = Math.min(this.cost(), this.cost(), this.cost());
+        const goal = 550 / this.hertz, ms = Math.min(this.cost(), this.cost(), this.cost());
         await rest(); if (this.disposed) return;
         if (ms <= goal || this.pixel <= least) break;
         this.pixel = Math.max(least, this.pixel * Math.max(0.7, Math.sqrt(goal / ms))); this.renderer.setPixelRatio(this.pixel); this.resize();
@@ -180,6 +195,42 @@ export class Scene {
     this.draw(); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
     return performance.now() - from;
   }
+  private hertz = 60;
+  /** How often this screen can show a new picture: 60, 90 or 120 times a second. Taken while nothing is being drawn. */
+  private rate() {
+    return new Promise<number>((done) => {
+      const gaps: number[] = []; let last = 0;
+      const tick = (now: number) => { if (last) gaps.push(now - last); last = now; if (gaps.length < 14) requestAnimationFrame(tick); else finish(); };
+      const finish = () => { clearTimeout(late); gaps.sort((a, b) => a - b); done(Math.min(120, Math.max(60, Math.round(1000 / (gaps[gaps.length >> 1] || 16.7))))); };
+      const late = setTimeout(finish, 600); // a hidden tab draws nothing
+      requestAnimationFrame(tick);
+    });
+  }
+  /** Draw the town once, all the way round, as sharp as this screen needs it. */
+  private sharpen() {
+    if (!this.placed) return;
+    const need = Thread.res.y / Math.tan((this.fov * Math.PI) / 360), most = this.tier === 'high' ? 2560 : this.tier === 'medium' ? 1536 : 1152;
+    const gl = this.renderer.capabilities.maxTextureSize;
+    this.town.traverse((o) => o.layers.set(STILL));
+    this.back.fit(this.eye, Math.min(most, gl, Math.max(512, Math.ceil(need / 64) * 64)));
+  }
+  /** From now on the camera sees only what moves; the town and the sky are in the pictures. */
+  private ownLayers() { this.camera.layers.set(0); this.sky.dome.visible = false; }
+  /** Wait until the graphics chip has done what it was given, so that work never piles up on a small one. */
+  private breath = async () => {
+    const gl = this.renderer.getContext() as WebGL2RenderingContext, done = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0), from = performance.now();
+    gl.flush();
+    do await rest(); while (done && performance.now() - from < 2000 && !gl.isContextLost() && gl.clientWaitSync(done, 0, 0) === gl.TIMEOUT_EXPIRED);
+    if (done) gl.deleteSync(done);
+  };
+  /** Phones may take the graphics away from a page in the background. When they come back, everything we painted ourselves is painted again. */
+  private restore = () => {
+    if (this.disposed || !this.back?.ready) return;
+    this.renderer.shadowMap.needsUpdate = true;
+    void this.sky.heaven.begin(this.breath, () => !this.disposed).then(() => { if (!this.disposed) { this.sky.lightFromSky(); this.back.refresh(); } });
+  };
+  private placed = false;
+  private eye = V();
   private draw() { this.renderer.render(this.scene, this.camera); }
 
   /** Houses, terrace and props, grown from the terrace seed. Shadows are drawn once: the town never moves. */
@@ -196,8 +247,8 @@ export class Scene {
     };
     const material = (kind: Kind) => own[kind] ?? tile(kind as MaterialName);
     const far = city.far.build(material, false), street = city.street.build(material, true);
-    this.scene.add(far, street, city.ours.build(material, true));
-    for (const side of [far, street]) { const twin = side.clone(); twin.rotation.y = Math.PI; twin.position.z = 1; this.scene.add(twin); this.behind.push(twin); }
+    this.town.add(far, street, city.ours.build(material, true));
+    for (const side of [far, street]) { const twin = side.clone(); twin.rotation.y = Math.PI; twin.position.z = 1; this.town.add(twin); }
 
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
@@ -210,7 +261,7 @@ export class Scene {
     sun.target.position.set(0, -4, 0);
     sun.position.copy(this.sky.sunDir).multiplyScalar(130).add(sun.target.position);
     Object.assign(sun.shadow.camera, { left: -62, right: 62, top: 60, bottom: -60, near: 1, far: 300 });
-    placeProps(this.scene, city.props, alive, (p) => Math.abs(p.z) < 62, () => (this.renderer.shadowMap.needsUpdate = true));
+    placeProps(this.town, city.props, alive, (p) => Math.abs(p.z) < 62, () => (this.renderer.shadowMap.needsUpdate = true));
 
     // Wires sag; all of them are one object.
     const pts: number[] = [];
@@ -219,27 +270,27 @@ export class Scene {
       for (let i = 0; i < n; i++) for (const s of [i / n, (i + 1) / n]) pts.push(a.x + (b.x - a.x) * s, a.y + (b.y - a.y) * s - Math.sin(Math.PI * s) * sag, a.z + (b.z - a.z) * s);
     }
     const wg = new THREE.BufferGeometry(); wg.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
-    this.scene.add(new THREE.LineSegments(wg, new THREE.LineBasicMaterial({ color: '#1d1a18', transparent: true, opacity: 0.6 })));
+    this.town.add(new THREE.LineSegments(wg, new THREE.LineBasicMaterial({ color: '#1d1a18', transparent: true, opacity: 0.6 })));
 
     if (city.lamps.length) {
       const lg = new THREE.BufferGeometry().setFromPoints(city.lamps);
-      this.scene.add(new THREE.Points(lg, new THREE.PointsMaterial({ color: '#ff9a3c', size: 1.3, map: this.dot, transparent: true, opacity: 0.6, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false })));
+      this.town.add(new THREE.Points(lg, new THREE.PointsMaterial({ color: '#ff9a3c', size: 1.3, map: this.dot, transparent: true, opacity: 0.6, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false })));
       const warm = new THREE.PointLight('#ff9a48', t.sky === 'night' ? 9 : 5, 14, 1.8);
-      warm.position.set(0, 1.9, -3.4);
+      warm.position.set(0, 1.9, -3.4); warm.layers.enableAll();
       this.scene.add(warm);
     }
     // Soft shadows under everybody's feet, and the spare kites on our wall.
     const feet = new THREE.InstancedMesh(new THREE.PlaneGeometry(1.1, 0.6).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: '#0d0805', alphaMap: this.dot, transparent: true, opacity: 0.42, depthWrite: false }), city.people.length), at = new THREE.Matrix4();
     city.people.forEach((p, i) => feet.setMatrixAt(i, at.makeTranslation(p.x, p.y + 0.025, p.z)));
     feet.renderOrder = 1;
-    this.scene.add(feet);
+    this.town.add(feet);
     this.people.crowd(city.people);
     const stock = ['neela', 'mirchi', 'kesar'];
     city.spare.forEach((s, i) => {
       const k = kiteById(stock[i]), face = this.factory.mesh(k.design, null);
       face.scale.setScalar(0.42); face.position.set(s.x, s.y, s.z); face.rotation.set(s.lean, s.turn, 0.06 * (i - 1));
       face.material.uniforms.bend.value = 0.5;
-      this.scene.add(face);
+      this.town.add(face);
     });
   }
 
@@ -250,7 +301,7 @@ export class Scene {
     loadTexture('materials/cloth-normal', (n) => { if (!alive()) return n.dispose(); n.wrapS = n.wrapT = THREE.RepeatWrapping; n.repeat.set(5, 3); cloth.normalMap = n; cloth.needsUpdate = true; }, false);
     this.flag = new THREE.Mesh(new THREE.PlaneGeometry(1.25, 0.8, 22, 8), cloth);
     this.flag.frustumCulled = false;
-    this.scene.add(pole, this.flag);
+    this.town.add(pole); this.scene.add(this.flag);
   }
 
   private buildBirds(rand: () => number, night: boolean, alive: () => boolean) {
@@ -313,7 +364,7 @@ export class Scene {
     this.scene.add(group, line);
     let label: THREE.Sprite | undefined;
     if (!mine) { label = nameTag(f.name, f.design.a); this.scene.add(label); }
-    return { group, face, line, label, key: JSON.stringify([f.design, f.kiteId, f.manjhaId, mine]), pos: V(f.x, f.y, f.z), heading: f.heading, seen: true, hurt: 0, hook: { p: V(), t: 0.5, k: 0, on: false }, body: { who: [...f.id].reduce((n, c) => (n * 31 + c.charCodeAt(0)) >>> 0, 7) % CAST, flip: false, cuts: f.cuts, glad: 0, hand: null } };
+    return { group, face, line, label, key: JSON.stringify([f.design, f.kiteId, f.manjhaId, mine]), pos: V(f.x, f.y, f.z), heading: f.heading, seen: true, hurt: 0, hook: { p: V(), way: V(), t: 0.5, far: 1, push: 0, k: 0, on: false, under: false }, body: { who: [...f.id].reduce((n, c) => (n * 31 + c.charCodeAt(0)) >>> 0, 7) % CAST, flip: false, cuts: f.cuts, glad: 0, hand: null } };
   }
 
   private drop(...list: (THREE.Object3D | undefined)[]) {
@@ -336,6 +387,7 @@ export class Scene {
     this.camera.aspect = w / h;
     this.camera.fov = this.fov = w < h ? 82 : FOV;
     this.camera.updateProjectionMatrix();
+    if (this.back?.ready) this.sharpen();
   }
 
   /** Something happened: shake the view, throw sparks or paper, and let the neighbours shout. */
@@ -364,7 +416,7 @@ export class Scene {
     if (this.spent < 1.5) return;
     const fps = this.counted / this.spent;
     this.counted = this.spent = 0;
-    this.slow = fps < (this.tier === 'low' ? 33 : 48) ? this.slow + 1 : 0;
+    this.slow = fps < this.hertz * 0.82 ? this.slow + 1 : 0;
     const sharpness = (to: number) => { this.pixel = to; this.renderer.setPixelRatio(to); this.resize(); };
     if (this.traded) { // did fewer dots buy any speed? If not, the picture was not the problem: give the sharpness back for good.
       if (fps < this.traded.fps * 1.08) { sharpness(this.traded.pixel); this.slow = -1e9; }
@@ -385,10 +437,9 @@ export class Scene {
     const mine = v.flyers.find((f) => f.id === me), base = mine ?? { hx: 0, hy: 0, hz: 0 };
     Thread.time.value = this.time;
     this.factory.time = this.time;
-    this.sky.update(dt, v.wind.x);
 
     // The eye first: everything else is drawn from here.
-    const eye = V(base.hx + EYE.x, base.hy + EYE.y, base.hz + EYE.z), own = this.kites.get(me), flying = own && mine && !mine.down;
+    const eye = this.eye.set(base.hx + EYE.x, base.hy + EYE.y, base.hz + EYE.z), own = this.kites.get(me), flying = own && mine && !mine.down;
     const { pitch, yaw } = flying ? gaze(own.pos, eye) : { pitch: 0.06, yaw: 0 };
     const ease = 1 - (1 - this.intro) ** 3, p = -0.2 + (pitch + 0.2) * ease; // the game opens on the terrace, then looks up
     const turn = this.intro < 1 ? 1 : 1 - Math.exp(-dt * 2.6); // the head turns, however far round the kite has gone
@@ -397,12 +448,12 @@ export class Scene {
     if (Math.abs(this.camera.fov - this.fov * (1 - 0.12 * this.focus)) > 0.01) { this.camera.fov = this.fov * (1 - 0.12 * this.focus); this.camera.updateProjectionMatrix(); }
     this.shake *= Math.exp(-dt * 5);
     const sh = this.shake * 0.05 + (mine?.contact ? 0.006 + mine.tension * 0.004 : 0);
-    this.camera.position.copy(eye).add(V(Math.sin(this.time * 0.9) * 0.012 + Math.sin(this.time * 47) * sh, Math.sin(this.time * 1.3) * 0.012 + Math.cos(this.time * 53) * sh, 0));
-    this.camera.rotation.set(this.look.pitch, -this.look.yaw, 0, 'YXZ');
-    this.sky.face(this.look.yaw);
-    // Looking ahead, the half of the town at our back costs nothing. Shadows are drawn from all of it, once.
-    const wide = Math.atan(Math.tan((this.camera.fov * Math.PI) / 360) * this.camera.aspect) + 0.3, hide = eye.z < 8 && Math.abs(round(0, this.look.yaw)) + wide < Math.PI / 2 && !this.renderer.shadowMap.needsUpdate;
-    for (const o of this.behind) o.visible = !hide;
+    // Breathing and shaking turn the head a little; the eye itself stays in its place, because the town is a picture seen from there.
+    this.camera.position.copy(eye);
+    this.camera.rotation.set(this.look.pitch + Math.sin(this.time * 1.3) * 0.0022 + Math.cos(this.time * 53) * sh * 0.3, -this.look.yaw + Math.sin(this.time * 0.9) * 0.0022 + Math.sin(this.time * 47) * sh * 0.3, 0, 'YXZ');
+    this.placed = !!mine || this.placed;
+    if (this.back.ready) { this.sharpen(); this.back.update(); }
+    this.sky.update(dt);
     this.camera.updateMatrixWorld();
     const grip = this.placeHands(mine, dt);
 
@@ -447,6 +498,12 @@ export class Scene {
       ropes.push({ f, o, hand: b.hand });
     }
     this.crossLines(v, me, ropes, dt);
+    // Every line has its own layer: the further away the hand that holds it, the lower. In a pench the rules say who is on top.
+    ropes.sort((a, b) => b.hand.distanceToSquared(this.eye) - a.hand.distanceToSquared(this.eye)).forEach((r, i) => { r.o.line.renderOrder = 3 + i * 0.05; });
+    for (const c of v.contacts) {
+      const top = this.kites.get(c.over)?.line, low = this.kites.get(c.over === c.a ? c.b : c.a)?.line;
+      if (top && low && top.renderOrder < low.renderOrder) top.renderOrder = low.renderOrder + 0.01;
+    }
     for (const { f, o, hand } of ropes) {
       const len = hand.distanceTo(o.pos), end = o.pos, { p, t, k: held } = o.hook;
       const slack = Math.max(0.004, 0.044 * Math.exp(-f.tension * 3)) * (1 - held * 0.7), drift = v.wind.x * 0.007 * Math.exp(-f.tension * 1.5) * (1 - held);
@@ -454,12 +511,13 @@ export class Scene {
       const flat = Math.hypot(end.x - hand.x, end.z - hand.z) || 1, ax = (hand.z - end.z) / flat, az = (end.x - hand.x) / flat; // sideways, whichever way the line runs
       const look = o.line.material.uniforms; // a line in a pench stands out
       look.minPx.value = f.id === me ? 1.9 : 1.15 + held * 0.9; look.opacity.value = f.id === me ? 1 : 0.85 + held * 0.15;
+      look.under.value.y = o.hook.under ? held : 0;
       o.line.lay((s, out) => {
         const bow = Math.sin(Math.PI * s);
         out.lerpVectors(hand, end, s);
         out.y -= bow * len * slack; const off = bow * len * drift + (hum ? Math.sin(s * 34 - time * 70) * hum * bow : 0); out.x += off * ax; out.z += off * az;
         if (held > 0.01) { if (s < t) bent.lerpVectors(hand, p, s / t); else bent.lerpVectors(p, end, (s - t) / (1 - t)); out.lerp(bent, held); }
-      });
+      }, t);
     }
     const lead = this.kites.get(me); // a small arrow ahead of our kite's nose: this is where a pull will take it
     this.nose.visible = !!(lead && flying);
@@ -472,25 +530,32 @@ export class Scene {
     this.moveSkyLife(dt);
   }
 
-  /** Where lines saw at each other both are bent through the same place on screen, towards the one that is pulled harder. */
+  /**
+   * Where lines saw at each other both are bent through one place in the world, a hand's breadth apart in depth: the line
+   * the rules call `over` nearer to us, the other just behind it. The place glides, so neither line ever jumps.
+   */
   private crossLines(v: View, me: string, ropes: Rope[], dt: number) {
     const hooks = this.hooks; hooks.length = 0;
+    const was = new Set(ropes.filter((r) => r.o.hook.on).map((r) => r.o.hook));
     for (const { o } of ropes) o.hook.on = false;
-    const eye = this.camera.position, right = V().setFromMatrixColumn(this.camera.matrixWorld, 0), off = (q: THREE.Vector3) => q.clone().sub(eye);
+    const eye = this.camera.position, right = V().setFromMatrixColumn(this.camera.matrixWorld, 0), off = (q: THREE.Vector3) => q.clone().sub(eye), soft = 1 - Math.exp(-dt * 26);
     for (const c of v.contacts) {
       const a = ropes.find((r) => r.f.id === c.a), b = ropes.find((r) => r.f.id === c.b);
       if (!a || !b) continue;
       const a0 = off(a.hand), a1 = off(a.o.pos), b0 = off(b.hand), b1 = off(b.o.pos), hit = sight(a0, a1, b0, b1);
-      const push = Math.max(-1, Math.min(1, b.f.tension + b.f.slide * 0.06 - a.f.tension - a.f.slide * 0.06)), shiver = Math.sin(this.time * 58) * 0.004;
-      // When the drawn lines just miss each other, both lean over to the place where the rules say they touch.
-      const way = hit ? null : V(c.x, c.y, c.z).sub(eye).normalize();
+      const push = Math.max(-1, Math.min(1, b.f.tension + b.f.slide * 0.06 - a.f.tension - a.f.slide * 0.06)), shiver = Math.sin(this.time * 58) * 0.0025;
+      // Seen from here they cross at this place. When the drawn lines just miss each other, both lean over to where the rules say they touch.
+      const way = (hit ? a0.clone().lerp(a1, hit[0]) : V(c.x, c.y, c.z).sub(eye)).normalize();
+      const ta = hit ? hit[0] : nearest(way, a0, a1)[0], tb = hit ? hit[1] : nearest(way, b0, b1)[0];
+      const far = Math.max(0.6, (a0.lerp(a1, ta).length() + b0.lerp(b1, tb).length()) / 2);
+      const side = Math.max(-1, Math.min(1, (right.dot(b1) / b1.length() - right.dot(a1) / a1.length()) * 8)); // fades through nothing when the kites pass each other
       [a, b].forEach((r, i) => {
-        const h = r.o.hook, [from, to] = i ? [b0, b1] : [a0, a1];
-        h.t = Math.min(0.97, Math.max(0.03, hit ? hit[i] : nearest(way!, from, to)[0]));
-        h.p.lerpVectors(r.hand, r.o.pos, h.t);
-        const d = Math.max(0.3, h.p.distanceTo(eye));
-        if (way) h.p.copy(eye).addScaledVector(way, d);
-        h.p.y += d * shiver; h.p.addScaledVector(right, d * push * 0.022 * Math.sign(right.dot(b1) - right.dot(a1) || 1));
+        const h = r.o.hook, t = Math.min(0.97, Math.max(0.03, i ? tb : ta)), k = was.has(h) ? soft : 1;
+        h.t += (t - h.t) * k; h.far += (far - h.far) * k; h.push += (push * side - h.push) * k;
+        h.way.lerp(way, k).normalize();
+        h.under = c.over !== r.f.id;
+        const d = h.far * (h.under ? 1.004 : 0.996);
+        h.p.copy(eye).addScaledVector(h.way, d).addScaledVector(right, d * h.push * 0.022); h.p.y += d * shiver;
         h.on = true;
       });
       const mine = a.f.id === me || b.f.id === me, seen = b.f.id === me ? b : a;
@@ -622,6 +687,7 @@ export class Scene {
   dispose() { this.disposed = true; if (!this.working) this.clear(); }
 
   private clear() {
+    this.canvas.removeEventListener('webglcontextrestored', this.restore);
     const textures = this.textures();
     this.scene.traverse((o) => {
       const mesh = o as THREE.Mesh;
@@ -631,7 +697,7 @@ export class Scene {
       if (o instanceof THREE.Light) o.dispose();
     });
     textures.forEach((t) => t.dispose());
-    this.factory?.dispose(); this.sky?.dispose();
+    this.factory?.dispose(); this.sky?.dispose(); this.back?.dispose();
     this.scene.clear();
     this.renderer.dispose();
   }

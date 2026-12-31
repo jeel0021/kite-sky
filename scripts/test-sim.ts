@@ -113,17 +113,22 @@ assert.equal(cleanDesign({ photo: 'data:x' }, KITES[0].design).photo, undefined)
   const sky = createWorld(TERRACES[4], 3), p = addFlyer(sky, 'me', { name: 'Me', kiteId: 'gulab', manjhaId: 'saada' });
   for (let i = 0; i < 9; i++) addBot(sky);
   const sectors = new Set<number>(), met = new Set<string>(), bots = [...sky.flyers.values()].filter((f) => f.bot);
-  let penches = 0, was = false;
+  let penches = 0, was = false, crossings = 0;
+  const layers = new Map<string, string>(), seen = new Set<string>();
   for (let i = 0; i < 30 * 240; i++) {
     p.down = 0; p.health = 100; p.az = i / 400; p.el = 0.7; p.len = 60; // we turn round and round and do nothing else
     step(sky, 1 / 30); drainEvents(sky);
     for (const f of bots) { sectors.add(Math.floor((round(0, f.az) + Math.PI) / (Math.PI / 4))); }
+    // Of two crossed lines one is on top, and it stays on top for as long as they touch.
+    const now = new Set(sky.contacts.map((c) => `${c.a} ${c.b}`));
+    for (const k of layers.keys()) if (!now.has(k)) layers.delete(k);
+    for (const c of sky.contacts) { const k = `${c.a} ${c.b}`; assert.ok(c.over === c.a || c.over === c.b); assert.equal(c.over, layers.get(k) ?? c.over, 'the upper line stays the upper line'); if (!layers.has(k)) { crossings++; if (c.a === 'me') seen.add(c.over === 'me' ? 'over' : 'under'); } layers.set(k, c.over); }
     if (p.contact && !was) penches++;
     if (p.contact) met.add(p.foe);
     was = p.contact;
   }
   for (const f of bots) for (const len of [45, 70]) { const [az, el] = aimAt(Object.assign(p, { len }), f); assert.ok(Math.abs(az - p.az) < 3.15 && el > 0 && el < 1.4, `${f.name} is in reach (${az.toFixed(2)}, ${el.toFixed(2)})`); }
-  console.log(`9 rivals in 4 min: kites seen in ${sectors.size} of 8 parts of the sky, ${penches} penches for us with ${met.size} different rivals`);
+  console.log(`9 rivals in 4 min: kites seen in ${sectors.size} of 8 parts of the sky, ${penches} penches for us with ${met.size} different rivals; ${crossings} crossings, our line lay ${[...seen].join(' and ')}`);
   assert.ok(sectors.size === 8 && penches >= 6 && met.size >= 4, 'a sky full of rivals');
 }
 // Pulling sideways again and again takes a kite the whole way round us: there is no wall in the sky.

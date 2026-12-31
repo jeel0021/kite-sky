@@ -1,5 +1,5 @@
-# Manjha Sky's own wall and roof materials, built on video-go presets. Baked by bake-environment.mjs.
-scene "Manjha Sky materials"
+# Kite Sky's own wall and roof materials, built on video-go presets. Baked by bake-environment.mjs.
+scene "Kite Sky materials"
 
 materials
   old_plaster lime_plaster

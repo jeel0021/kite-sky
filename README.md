@@ -1,4 +1,4 @@
-# Manjha Sky
+# Kite Sky
 
 An original 3D rooftop kite-fighting game. Next.js, three.js, multiplayer over WebSockets.
 
@@ -45,7 +45,9 @@ other players see its colours, pattern, sticker and checked text.
 | `src/game/sim.ts` | The whole game rules. No DOM. Runs in the browser and on the server |
 | `src/game/data.ts` | Kites, manjha, terraces |
 | `src/game/scene.ts` | three.js world |
-| `src/game/env/` | The procedural town, its materials, sky and light, seeded per terrace |
+| `src/game/env/` | The procedural town, its materials and light, seeded per terrace |
+| `src/game/env/heaven.ts` | The computed sky: air, sun, moon, stars and clouds that change shape. Painted a small piece at a time |
+| `src/game/env/backdrop.ts` | The still town, drawn once all the way round, with depth. This is what makes 120 fps possible |
 | `src/game/kites.ts`, `thread.ts`, `people.ts` | Paper kites, manjha, neighbours |
 | `src/game/memes.ts` | Every meme sound: which moment, how often, how loud a joke. Add a file and one line here |
 | `src/game/director.ts`, `audio.ts` | Who speaks when, and the sound engine |

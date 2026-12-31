@@ -10,7 +10,7 @@ export type Place = { x: number; y: number; z: number; turn?: number; size?: num
 
 const loader = new GLTFLoader(loads).setMeshoptDecoder(MeshoptDecoder);
 
-export function placeProps(scene: THREE.Scene, places: Map<PropName, Place[]>, alive: () => boolean, shadows: (p: Place) => boolean, loaded: () => void) {
+export function placeProps(scene: THREE.Object3D, places: Map<PropName, Place[]>, alive: () => boolean, shadows: (p: Place) => boolean, loaded: () => void) {
   const q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), m = new THREE.Matrix4();
   for (const [name, list] of places) {
     loader.load(`/models/${name}.glb`, (gltf) => {
