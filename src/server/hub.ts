@@ -15,14 +15,13 @@ export const MAX_ONLINE = Number(process.env.MAX_ONLINE) || 50;
 /** Computer neighbours in a sky with this many people. */
 export const neighbours = (people: number) => Math.max(0, 7 - people);
 const TICK = 30;
-const POST = 1000 / 15;
 
 /** `since` tells an old socket from the one that replaced it, also when they are on different instances. */
 type Member = { profile: Profile; pid: string; inst: string; seen: number; since: number; /** last use of the soundboard */ said?: number };
 type Client = { id: string; member: Member; heard: number };
 type Room = {
   key: string; terrace: number; clients: Map<WebSocket, Client>; world?: World; remote: boolean;
-  timers: NodeJS.Timeout[]; closed: boolean; busy: boolean; frame: number; pass: number; /** neighbours say nothing before this time */ hush: number;
+  timer?: NodeJS.Timeout; closed: boolean; busy: boolean; pass: number; /** neighbours say nothing before this time */ hush: number;
   /** each player's key on the boards */ pids: Map<string, string>;
   /** what our players pressed since the last post, for a leader on another instance */ pressed: Map<string, Input>;
   /** remembers what everybody has been told */ pack: ReturnType<typeof packer>;
@@ -42,7 +41,7 @@ export function createHub(store: Store, instance: string, max = MAX_ONLINE) {
   // Instances talk through one channel. Whatever an instance has to say, for all its rooms, goes out as one message at most 15 times
   // a second: small databases allow about a hundred commands a second for everybody together.
   let mail: string[] = [];
-  let bus: Promise<() => void> | undefined, post: NodeJS.Timeout | undefined;
+  let bus: Promise<() => void> | undefined, clock: NodeJS.Timeout | undefined, frame = 0;
   const listen = () => (bus ??= store.subscribe('bus', (m) => {
     const [from, ...lines] = m.split('\n');
     if (from === instance) return;
@@ -52,8 +51,15 @@ export function createHub(store: Store, instance: string, max = MAX_ONLINE) {
       if (line[0] === '>') deliver(room, text);
       else if (room.world) for (const [id, input] of JSON.parse(text) as [string, Input][]) applyInput(room.world, id, input);
     }
-  }).then((off) => { post ??= setInterval(flush, POST); return off; }).catch((e) => { bus = undefined; throw e; }));
+  }).then((off) => { clock ??= setInterval(beat, 1000 / TICK); return off; }).catch((e) => { bus = undefined; throw e; }));
   const tell = (room: Room, message: string) => { mail.push(`>${room.key}|${message}`); };
+  /** One clock for every terrace, so that their pictures are ready together and leave at once, in one message. */
+  function beat() {
+    frame++;
+    let urgent = false;
+    for (const room of ready.values()) try { urgent = tick(room) || urgent; } catch (e) { console.error(e); }
+    if (urgent || frame % 2 === 0) flush(); // 15 posts a second, and at once when something happens
+  }
   function flush() {
     for (const room of ready.values()) if (room.pressed.size) { if (!room.world) mail.push(`<${room.key}|${JSON.stringify([...room.pressed])}`); room.pressed.clear(); }
     if (!mail.length) return;
@@ -114,7 +120,7 @@ export function createHub(store: Store, instance: string, max = MAX_ONLINE) {
 
   function tick(room: Room) {
     const world = room.world;
-    if (!world) return;
+    if (!world) return false;
     step(world, 1 / TICK);
     const events = drainEvents(world);
     for (const e of events) {
@@ -132,11 +138,11 @@ export function createHub(store: Store, instance: string, max = MAX_ONLINE) {
       room.hush = Date.now() + 20_000;
       setTimeout(() => { if (!room.closed && room.world?.flyers.has(id)) announce(room, { type: 'taunt', id, n }); }, 700 + Math.random() * 1100);
     }
-    room.frame++;
-    if (room.frame % 2 && !events.length) return; // 15 pictures a second, at once when something happens
-    const message = JSON.stringify(room.pack(view(world), events, room.frame % (TICK * 2) < 2));
+    if (frame % 2 && !events.length) return false; // 15 pictures a second, at once when something happens
+    const message = JSON.stringify(room.pack(view(world), events, frame % (TICK * 2) < 2));
     deliver(room, message);
     if (room.remote) tell(room, message);
+    return room.remote && events.length > 0;
   }
 
   /** Once a second: keep or take the leader lock, refresh members, save a checkpoint. */
@@ -169,9 +175,9 @@ export function createHub(store: Store, instance: string, max = MAX_ONLINE) {
     found = (async () => {
       await closing.get(key); // somebody just left it: its last checkpoint comes first
       await listen();
-      const room: Room = { key, terrace, clients: new Map(), remote: false, timers: [], closed: false, busy: false, frame: 0, pass: 0, hush: 0, pack: packer(), pids: new Map(), pressed: new Map() };
+      const room: Room = { key, terrace, clients: new Map(), remote: false, closed: false, busy: false, pass: 0, hush: 0, pack: packer(), pids: new Map(), pressed: new Map() };
       ready.set(key, room);
-      room.timers.push(setInterval(() => tick(room), 1000 / TICK), setInterval(() => void housekeeping(room), 1000));
+      room.timer = setInterval(() => void housekeeping(room), 1000);
       return room;
     })();
     rooms.set(key, found);
@@ -182,7 +188,7 @@ export function createHub(store: Store, instance: string, max = MAX_ONLINE) {
   async function shut(room: Room) {
     if (room.closed) return;
     room.closed = true;
-    room.timers.forEach(clearInterval);
+    clearInterval(room.timer);
     rooms.delete(room.key); ready.delete(room.key);
     const done = (async () => {
       if (room.world) await store.setCheckpoint(room.key, JSON.stringify(saveWorld(room.world))).catch(console.error); // someone may be on their way back
@@ -195,7 +201,7 @@ export function createHub(store: Store, instance: string, max = MAX_ONLINE) {
   }
 
   /** The number goes up when server and browser, or two servers, learn a new way to talk. */
-  const skies = (terrace: number) => Array.from({ length: Math.ceil(max / MAX_PLAYERS) + 1 }, (_, n) => `v3-${terrace}-${n}`);
+  const skies = (terrace: number) => Array.from({ length: Math.ceil(max / MAX_PLAYERS) + 1 }, (_, n) => `v4-${terrace}-${n}`);
 
   return {
     connect(ws: WebSocket) {
@@ -267,7 +273,7 @@ export function createHub(store: Store, instance: string, max = MAX_ONLINE) {
     },
     async close() {
       for (const p of [...rooms.values()]) await shut(await p);
-      flush(); clearInterval(post); (await bus)?.();
+      flush(); clearInterval(clock); (await bus)?.();
     },
   };
 }

@@ -40,7 +40,9 @@ export function localSession(terrace: Terrace, profile: Profile, o: { seed: numb
   return s;
 }
 
-const LAG = 0.11; // other people's kites are shown this many seconds late, between two pictures we already have
+// Other people's kites are shown a little late, between two pictures we already have. How late follows the line: a steady one needs
+// little more than the time between two pictures, a restless one more. When a picture is late all the same, kites fly on for a moment.
+const LAG = 0.08, MAX_LAG = 0.3, FLY_ON = 0.25;
 const RENEW = 270_000; // Vercel ends a connection after five minutes: we move to a new one before that
 const mix = (a: number, b: number, k: number) => a + (b - a) * k;
 const turn = (a: number, b: number, k: number) => a + Math.atan2(Math.sin(b - a), Math.cos(b - a)) * k;
@@ -84,7 +86,7 @@ export function onlineSession(terrace: number, profile: Profile, secret: string)
   const tab = Math.random().toString(36).slice(2, 10);
   let ws: WebSocket, closed = false, full = false, fails = 0, delay = 500, events: (Ev | Note)[] = [];
   let retry: ReturnType<typeof setTimeout>, renew: ReturnType<typeof setTimeout>, heard = 0, shown = false; // `shown`: this connection has brought a picture
-  let shots: View[] = [], clock = 0; // `clock` is our estimate of the server's time
+  let shots: View[] = [], clock = 0, lag = LAG, unrest = 0, came = 0; // `clock` is our estimate of the server's time
   const mine = new Prediction();
   const s: Session = {
     id: '', status: 'connecting', view: null,
@@ -98,7 +100,8 @@ export function onlineSession(terrace: number, profile: Profile, secret: string)
       if (last) {
         clock += dt;
         clock = Math.abs(last.t - clock) > 1 ? last.t : clock + (last.t - clock) * 0.04;
-        s.view = between(clock - LAG, last);
+        lag += (Math.min(MAX_LAG, LAG + unrest) - lag) * Math.min(1, dt * (unrest > lag - LAG ? 4 : 0.5));
+        s.view = between(clock - lag, last);
         s.view.flyers = s.view.flyers.map((f) => (f.id === s.id ? mine.apply(last.flyers.find((x) => x.id === f.id) ?? f, last.wind, dt) : f));
       }
       const e = events; events = []; return e;
@@ -110,7 +113,14 @@ export function onlineSession(terrace: number, profile: Profile, secret: string)
       ws.close();
     },
   };
+  /** No newer picture yet: everything keeps going the way it went. */
+  function ahead(s: number, a: View, b: View): View {
+    const k = b.t > a.t ? s / (b.t - a.t) : 0;
+    const on = <T extends { id: string | number; x: number; y: number; z: number }>(q: T, p?: T): T => (p ? { ...q, x: q.x + (q.x - p.x) * k, y: q.y + (q.y - p.y) * k, z: q.z + (q.z - p.z) * k } : q);
+    return { ...b, flyers: b.flyers.map((q) => { const p = a.flyers.find((f) => f.id === q.id); return q.down || p?.down ? q : on(q, p); }), loose: b.loose.map((q) => on(q, a.loose.find((l) => l.id === q.id))) };
+  }
   function between(t: number, last: View): View {
+    if (t > last.t && shots.length > 1) return ahead(Math.min(FLY_ON, t - last.t), shots.at(-2)!, last);
     const i = shots.findIndex((v) => v.t > t), b = i < 0 ? last : shots[i], a = shots[Math.max(0, (i < 0 ? shots.length : i) - 1)];
     const k = b.t > a.t ? Math.min(1, Math.max(0, (t - a.t) / (b.t - a.t))) : 1;
     const flyers = last.flyers.map((n) => {
@@ -138,6 +148,9 @@ export function onlineSession(terrace: number, profile: Profile, secret: string)
       if (!v) { if (next === ws && m.events) events.push(...m.events); return; } // the next full picture is at most two seconds away
       if (next !== ws) { if (!old) return; const was = ws; ws = next; was.onclose = null; was.onmessage = null; was.close(); }
       if (shots.length && v.t < shots.at(-1)!.t - 2) shots = [];
+      const now = performance.now() / 1000, before = shots.at(-1);
+      if (before && came) unrest = Math.max(Math.min(1, Math.abs(now - came - (v.t - before.t))), unrest * 0.985);
+      came = now;
       shots.push(v);
       if (shots.length > 12) shots.shift();
       const me = v.flyers.find((f) => f.id === s.id);

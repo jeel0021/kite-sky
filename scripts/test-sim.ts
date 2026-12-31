@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { TERRACES, KITES, cleanDesign, cleanText } from '../src/game/data';
-import { MAX_LEN, addBot, addFlyer, aimAt, applyInput, applyTo, createWorld, sight, drainEvents, fly, kitePos, loadWorld, round, saveWorld, step, view, windAt } from '../src/game/sim';
+import { BACK_TIME, MAX_LEN, aloft, behind, addBot, addFlyer, aimAt, applyInput, applyTo, createWorld, sight, drainEvents, fly, kitePos, loadWorld, round, saveWorld, step, view, windAt } from '../src/game/sim';
 
 // Bots alone must be able to fight: kites get cut, respawn, and nothing turns into NaN.
 let cuts = 0, loots = 0;
@@ -26,7 +26,7 @@ console.log(`4 bots, 20 matches of 2 min: ${(cuts / 20).toFixed(1)} cuts and ${(
 assert.ok(cuts / 20 >= 2 && cuts / 20 <= 40, 'cut rate is playable');
 
 const w = createWorld(TERRACES[0], 9);
-const me = addFlyer(w, 'me', { name: 'Me', kiteId: 'gulab', manjhaId: 'saada' });
+const me = aloft(addFlyer(w, 'me', { name: 'Me', kiteId: 'gulab', manjhaId: 'saada' }));
 me.heading = 0; me.el = 0.5;
 for (let i = 0; i < 20; i++) { applyInput(w, 'me', { tugs: 1, pull: false, dheel: false, reel: 0 }); step(w, 0.15); }
 assert.ok(me.el > 0.75, `tugging upward climbs (el=${me.el.toFixed(2)})`);
@@ -50,7 +50,7 @@ for (const turn of [-2.3, -1.2, 0, 1.2, 2.3, 3.1]) {
 // A pench is decided by how you fly: same kites, same manjha, different hands.
 function duel(a: (t: number) => Input, b: (t: number) => Input) {
   const s = createWorld(TERRACES[0], 4);
-  const p = [addFlyer(s, 'a', { name: 'A', kiteId: 'gulab', manjhaId: 'saada' }), addFlyer(s, 'b', { name: 'B', kiteId: 'gulab', manjhaId: 'saada' })];
+  const p = [aloft(addFlyer(s, 'a', { name: 'A', kiteId: 'gulab', manjhaId: 'saada' })), aloft(addFlyer(s, 'b', { name: 'B', kiteId: 'gulab', manjhaId: 'saada' }))];
   Object.assign(p[1], { x: 10.5, y: 0, z: 0 });
   for (let i = 0; i < 60 * 25; i++) {
     for (const f of p) { f.grace = 0; f.el = 0.7; f.az = f === p[0] ? 0.5 : -0.35; f.len = Math.max(40, Math.min(70, f.len)); }
@@ -74,7 +74,7 @@ assert.equal(duel(still, taps).by, 'b', 'the seat does not matter');
 
 // Wind and weight: each case is one kite in a steady wind, `hold` is what the hand does, and the answer is how high it ends.
 function soar(kiteId: string, s: number, hold: Partial<Input> = {}, seconds = 12) {
-  const f = addFlyer(createWorld(TERRACES[0], 1), 'me', { name: 'Me', kiteId, manjhaId: 'saada' });
+  const f = aloft(addFlyer(createWorld(TERRACES[0], 1), 'me', { name: 'Me', kiteId, manjhaId: 'saada' }));
   Object.assign(f, { az: 0, el: 0.7, len: 50, heading: 0, tension: 0.3 });
   for (let i = 0; i < seconds * 60; i++) { applyTo(f, { ...still(), ...hold }); fly(f, { x: 0, s }, 1 / 60); }
   return f;
@@ -86,13 +86,13 @@ assert.ok(soar('gulab', 0.8).el > 0.55, 'an ordinary breeze carries it');
 assert.ok(soar('raja', 1.6, {}, 3).tension > soar('mirchi', 1.6, {}, 3).tension * 1.4, 'a big kite pulls hard in strong wind');
 assert.ok(soar('gulab', 0.1, { dheel: true }, 3).len < 51 && soar('gulab', 1, { dheel: true }, 3).len > 65, 'dheel needs wind to take the line');
 for (const terrace of TERRACES.slice(0, 5)) for (const kite of KITES) for (let seed = 1; seed < 5; seed++) {
-  const s = createWorld(terrace, seed), f = addFlyer(s, 'me', { name: 'Me', kiteId: kite.id, manjhaId: 'saada' });
+  const s = createWorld(terrace, seed), f = aloft(addFlyer(s, 'me', { name: 'Me', kiteId: kite.id, manjhaId: 'saada' }));
   for (let i = 0; i < 30 * 90; i++) step(s, 1 / 30);
   assert.ok(f.el > 0.45, `a beginner who does nothing stays up on ${terrace.name} with ${kite.name} (${f.el.toFixed(2)})`);
 }
 // Left alone, a kite drifts smoothly on every terrace: the wind never throws it about or moves it to another place.
 for (const terrace of TERRACES) for (const kite of KITES) {
-  const s = createWorld(terrace, 7), f = addFlyer(s, 'me', { name: 'Me', kiteId: kite.id, manjhaId: 'saada' });
+  const s = createWorld(terrace, 7), f = aloft(addFlyer(s, 'me', { name: 'Me', kiteId: kite.id, manjhaId: 'saada' }));
   let at = kitePos(f), was = { x: 0, y: 0 }, fast = 0, jolt = 0;
   for (let i = 0; i < 60 * 60; i++) {
     fly(f, windAt(7, i / 60, terrace.wind), 1 / 60);
@@ -110,7 +110,7 @@ assert.equal(cleanDesign({ photo: 'data:x' }, KITES[0].design).photo, undefined)
 
 // The whole sky is in play: rivals are spread round it, every one of them can be fought, and they come and fight.
 {
-  const sky = createWorld(TERRACES[4], 3), p = addFlyer(sky, 'me', { name: 'Me', kiteId: 'gulab', manjhaId: 'saada' });
+  const sky = createWorld(TERRACES[4], 3), p = aloft(addFlyer(sky, 'me', { name: 'Me', kiteId: 'gulab', manjhaId: 'saada' }));
   for (let i = 0; i < 9; i++) addBot(sky);
   const sectors = new Set<number>(), met = new Set<string>(), bots = [...sky.flyers.values()].filter((f) => f.bot);
   let penches = 0, was = false, crossings = 0;
@@ -133,7 +133,7 @@ assert.equal(cleanDesign({ photo: 'data:x' }, KITES[0].design).photo, undefined)
 }
 // Pulling sideways again and again takes a kite the whole way round us: there is no wall in the sky.
 {
-  const f = addFlyer(createWorld(TERRACES[0], 1), 'me', { name: 'Me', kiteId: 'gulab', manjhaId: 'saada' });
+  const f = aloft(addFlyer(createWorld(TERRACES[0], 1), 'me', { name: 'Me', kiteId: 'gulab', manjhaId: 'saada' }));
   Object.assign(f, { az: 0, el: 0.7, len: 40 });
   let s = 0;
   for (; s < 90 && f.az < 2 * Math.PI; s += 1 / 60) { f.heading = f.el > 0.65 ? 1.75 : 1.2; applyTo(f, { ...still(), pull: true }); f.len = 40; fly(f, { x: 0, s: 1 }, 1 / 60); }
@@ -142,7 +142,7 @@ assert.equal(cleanDesign({ photo: 'data:x' }, KITES[0].design).photo, undefined)
 }
 // A long line: it runs out to 250 m, the kite stays up and still answers, and it can be wound in again in reasonable time.
 for (const kite of KITES) {
-  const f = addFlyer(createWorld(TERRACES[0], 1), 'me', { name: 'Me', kiteId: kite.id, manjhaId: 'saada' });
+  const f = aloft(addFlyer(createWorld(TERRACES[0], 1), 'me', { name: 'Me', kiteId: kite.id, manjhaId: 'saada' }));
   Object.assign(f, { az: 0, el: 0.7, len: 50 });
   const run = (hold: Partial<Input>, until: () => boolean) => { let s = 0; for (; s < 90 && !until(); s += 1 / 60) { applyTo(f, { ...still(), ...hold }); fly(f, { x: 0, s: 1 }, 1 / 60); } return s; };
   const out = run({ dheel: true }, () => f.len >= MAX_LEN);
@@ -153,5 +153,44 @@ for (const kite of KITES) {
   const back = run({ pull: true }, () => f.len <= 60);
   assert.ok(back < 60, `${kite.name}: wound in after ${back.toFixed(0)}s`);
   if (kite === KITES[0]) console.log(`long line: out to 250 m in ${out.toFixed(0)}s, back to 60 m in ${back.toFixed(0)}s`);
+}
+
+// A kite leaves from the hand and climbs without a jump; nobody can hook it on the way; pulling helps it up.
+{
+  const rise = (tugs: number) => {
+    const s = createWorld(TERRACES[2], 8), f = addFlyer(s, 'me', { name: 'Me', kiteId: 'gulab', manjhaId: 'saada' });
+    const p0 = kitePos(f); let was = p0;
+    assert.ok(p0.y < 3 && f.len < 2, 'it starts at the hand');
+    while (f.rise && s.t < 9) {
+      if (tugs) applyInput(s, 'me', { tugs, pull: false, dheel: false, reel: 0 });
+      step(s, 1 / 60);
+      const p = kitePos(f);
+      assert.ok(Math.hypot(p.x - was.x, p.y - was.y, p.z - was.z) < 1.4 && p.y > f.y + 1.6 && f.grace > 0, 'smooth and safe');
+      was = p;
+    }
+    assert.ok(was.y > 20 && f.len > 40);
+    return s.t;
+  };
+  const alone = rise(0), helped = rise(1);
+  console.log(`take-off: ${alone.toFixed(1)}s, helped ${helped.toFixed(1)}s`);
+  assert.ok(alone > 2.5 && alone < 6 && helped < alone - 0.5);
+}
+// A line from a roof behind us hooks on only after a warning; one from the front almost at once.
+{
+  const meetAfter = (z: number, low = 0) => {
+    const s = createWorld(TERRACES[0], 4), a = aloft(addFlyer(s, 'a', { name: 'A', kiteId: 'gulab', manjhaId: 'saada' })), b = aloft(addFlyer(s, 'b', { name: 'B', kiteId: 'gulab', manjhaId: 'saada' }, true, 0));
+    Object.assign(b, { x: 9, y: 0, z });
+    let crossed = 0, warned = 0;
+    for (let i = 0; i < 60 * 8; i++) {
+      Object.assign(a, { az: 0, el: 0.7, len: 55, vel: 0 }); const [az, el] = aimAt(b, a); Object.assign(b, { az: az - 0.12, el: el - low, len: 60, vel: 0, think: 99, target: '' });
+      step(s, 1 / 60);
+      if (a.risk || s.waiting.size) { crossed ||= s.t; if (a.risk) warned += 1 / 60; }
+      if (a.contact) return { t: s.t - crossed, warned, back: behind(a, b) };
+    }
+    return null;
+  };
+  const front = meetAfter(-15), back = meetAfter(16, 0.2);
+  assert.ok(front && !front.back && front.t < 0.3 && !front.warned, `from the front: ${JSON.stringify(front)}`);
+  assert.ok(back && back.back && back.t > BACK_TIME - 0.1 && back.warned > BACK_TIME - 0.1, `from behind: ${JSON.stringify(back)}`);
 }
 console.log('sim: all checks passed');

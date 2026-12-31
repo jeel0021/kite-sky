@@ -97,7 +97,7 @@ export default function Game({ mode, t, onFinish, onExit, onAgain, onAlone, onNe
       props.current.onFinish(r);
     };
 
-    let skip = false;
+    let skip = false, told = '';
     const loop = (now: number) => {
       frame = requestAnimationFrame(loop);
       if (scene.pace > 1 && (skip = !skip)) return;
@@ -107,7 +107,9 @@ export default function Game({ mode, t, onFinish, onExit, onAgain, onAlone, onNe
       const dt = real * (done ? 0.35 : slow > 0 ? 0.22 : 1); // a cut plays in slow motion; the sky drifts on behind the result
       const i = input.current;
       sendIn -= real;
-      if (i.tugs || i.reel || sendIn <= 0) { taps += i.tugs; session.send({ ...i }); i.tugs = 0; i.reel = 0; sendIn = 1 / 20; }
+      const held = `${i.pull}${i.dheel}`;
+      if (i.tugs || i.reel || held !== told || sendIn <= 0) { told = held; // a press goes out at once
+        taps += i.tugs; session.send({ ...i }); i.tugs = 0; i.reel = 0; sendIn = 1 / 20; }
       const events = session.update(dt);
       const v = session.view;
       if (!v) return;
@@ -208,7 +210,7 @@ export default function Game({ mode, t, onFinish, onExit, onAgain, onAlone, onNe
         const order = [...v.flyers].sort((a, b) => b.score - a.score || b.cuts - a.cuts || a.lost - b.lost).map((f, i) => ({ ...f, place: i + 1 })), top = order.slice(0, 5), own = order.find((f) => f.id === session.id);
         if (own && own.place > 5) top[4] = own;
         const dot = (p: { x: number; z: number }) => { const x = p.x - (me?.hx ?? 0), z = p.z - (me?.hz ?? 0), a = Math.atan2(x, -z) - scene.yaw, d = Math.min(1, Math.hypot(x, z) / 100); return { x: Math.sin(a) * d, y: -Math.cos(a) * d }; };
-        const dots: Hud['dots'] = [...v.flyers.filter((f) => f.id !== session.id && !f.down).map((f) => ({ ...dot(f), c: f.design.a, kind: me?.contact && f.id === me.foe ? 'foe' as const : 'kite' as const })), ...v.loose.map((l) => ({ ...dot(l), c: '#fbbf24', kind: 'loose' as const }))];
+        const dots: Hud['dots'] = [...v.flyers.filter((f) => f.id !== session.id && !f.down).map((f) => ({ ...dot(f), c: f.design.a, kind: (me?.contact && f.id === me.foe) || f.id === me?.risk ? 'foe' as const : 'kite' as const })), ...v.loose.map((l) => ({ ...dot(l), c: '#fbbf24', kind: 'loose' as const }))];
         setHud({ me, foe: me?.contact ? v.flyers.find((f) => f.id === me.foe) : undefined, top, dots, people, status: session.status, left, ready: true, wind: v.wind });
       }
     };
@@ -282,7 +284,7 @@ export default function Game({ mode, t, onFinish, onExit, onAgain, onAlone, onNe
   const foe = hud.foe, pench = !!me?.contact && !!foe;
   const word: Key | '' = !pench ? '' : me.len < MIN_LEN + 2 && !me.dheel ? 'shortLine' : me.len > MAX_LEN - 3 && me.dheel ? 'lineOut' : me.slide < 2 ? 'penchStill' : me.health >= foe.health ? 'penchWin' : 'penchLose';
   const tip = result || pench || toast?.big ? '' : // the pench panel says what to do, and the sky stays clear for the crossing
-    school && lesson < LESSONS.length ? t(LESSONS[lesson]) : me?.contact ? '' : me && !me.down && me.len < MIN_LEN + 3 ? t('shortLine') : !me || me.down || me.el > 0.62 ? '' : hud.wind.s < 0.5 ? t('calmWind') : hud.wind.s > 1.35 ? t('wildWind') : '';
+    school && lesson < LESSONS.length ? t(LESSONS[lesson]) : me?.contact ? '' : me?.risk ? t('behind') : me?.rise ? t('takeoff') : me && !me.down && me.len < MIN_LEN + 3 ? t('shortLine') : !me || me.down || me.el > 0.62 ? '' : hud.wind.s < 0.5 ? t('calmWind') : hud.wind.s > 1.35 ? t('wildWind') : '';
 
   return (
     <div className="game">
@@ -332,7 +334,7 @@ export default function Game({ mode, t, onFinish, onExit, onAgain, onAlone, onNe
 
       {me && !result && (
         <div className={`hud gauges ${save.swap ? 'swap' : ''}`}>
-          <label>{t('line')}<b>{Math.round(me.len)} m</b><i><em style={{ width: `${((me.len - MIN_LEN) / (MAX_LEN - MIN_LEN)) * 100}%`, background: manjhaById(me.manjhaId).color }} /></i></label>
+          <label>{t('line')}<b>{Math.round(me.len)} m</b><i><em style={{ width: `${(Math.max(0, me.len - MIN_LEN) / (MAX_LEN - MIN_LEN)) * 100}%`, background: manjhaById(me.manjhaId).color }} /></i></label>
           <label>{t('tension')}<b>{Math.min(100, Math.round(me.tension * 85))}%</b><i><em style={{ width: `${Math.min(100, me.tension * 85)}%`, background: me.tension > 0.85 ? '#ff5a4f' : '#f3b63f' }} /></i></label>
         </div>
       )}

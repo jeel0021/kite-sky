@@ -4,13 +4,13 @@
 import type { Ev, KiteView, View } from './sim';
 
 const WHO = ['name', 'bot', 'hx', 'hy', 'hz', 'kiteId', 'manjhaId', 'design'] as const;
-const LIVE = ['x', 'y', 'z', 'heading', 'len', 'tension', 'slide', 'power', 'vel', 'health', 'el', 'az', 'ack', 'spin', 'held', 'dheel', 'pull', 'contact', 'foe', 'down', 'score', 'cuts', 'loots', 'lost'] as const;
+const LIVE = ['x', 'y', 'z', 'heading', 'len', 'tension', 'slide', 'power', 'vel', 'health', 'el', 'az', 'ack', 'spin', 'held', 'dheel', 'pull', 'contact', 'foe', 'down', 'score', 'cuts', 'loots', 'lost', 'rise', 'risk'] as const;
 type Known = Pick<KiteView, (typeof WHO)[number]>;
 type AllSent = Exclude<keyof KiteView, 'id' | (typeof WHO)[number] | (typeof LIVE)[number]> extends never ? true : never;
 const allSent: AllSent = true; void allSent; // a new field in KiteView has to be added to one of the two lists
 
 /** Only a kite's own player needs these at every step; nobody plays a computer neighbour, so theirs wait for the full picture. */
-const OWN = new Set<string>(['el', 'az', 'ack', 'spin', 'held']);
+const OWN = new Set<string>(['el', 'az', 'ack', 'spin', 'held', 'rise', 'risk']);
 /** Seen only as a slight bend or shake: for computer neighbours a small change is not worth sending. */
 const ROUGH: Record<string, number> = { tension: 60, power: 80, slide: 600, vel: 600 };
 
