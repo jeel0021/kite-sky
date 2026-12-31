@@ -1,0 +1,68 @@
+# Release review: lobby fix and kite flight (web update)
+
+**Decision: BLOCKED.** No check failed. The items marked UNKNOWN need a real device, the preview deployment or the consoles.
+**Owner authorization: PENDING.** Nothing has been pushed or deployed.
+
+| | |
+|---|---|
+| Release | Web and server update. The Android package does not change |
+| Commit | `9ae038d` on `fix/lobby-crash-and-kite-flight`, based on `be6d777` |
+| Origin | https://kite-sky-rho.vercel.app, which the Android app `com.multicodegenius.kitesky` also opens (source: version 1.1, code 2) |
+| Deployed revision now | UNKNOWN: needs the Vercel dashboard |
+| Action | Merge to `main` and deploy to production. Whether a push to `main` deploys by itself is UNKNOWN; assume it does |
+| Reach | Everybody at once, web and Android, all countries. There is no staged rollout in this repository |
+| Checked | 31 December 2026 |
+
+## What changes for players
+
+- The loading screen no longer closes over a running game when somebody joins with a new kite.
+- Kites have weight, turn gradually and hang from a bridle on a sagging line.
+- When Redis does not answer, terraces go on from memory. Points and coins earned meanwhile are lost.
+- No new data is collected, and no permission, SDK, payment, text or picture is added.
+
+## Checks
+
+| Check | Status | Evidence | Gap and how to close it |
+|---|---|---|---|
+| Identity and rights | PASS for this change; UNKNOWN overall | No file under `public/` changed. Sources are listed in `public/art/CREDITS.md` and `docs/audio-credits.md` | Developer identity and the name were not verified. Owner confirms in Play Console |
+| Privacy and identifiers | PASS for this change; UNKNOWN for hosting | New network fields are flight numbers only (`src/game/wire.ts`: turn, u, v). Outage memory is dropped on recovery (`guarded` in `src/server/store.ts`, tested) | Vercel log and Redis backup retention not seen. If an instance stays in an outage, a name can stay in memory longer than the minute stated on /privacy |
+| Player data | PASS in code | Names, scores and coins still use Redis only when it answers. "Delete my data" fails visibly during an outage and does not pretend to succeed | Deployed revision not compared |
+| Public disclosures | PASS for the pages; UNKNOWN for the form | /privacy answers 200 and describes deletion and contact. No analytics or ad SDK in `package.json` or `android/app/build.gradle` | Compare the Data safety form with /privacy in Play Console |
+| Social features | PASS in code | Rules must be accepted before online play (`src/ui/App.tsx:177`). Hide and report in play (`src/ui/Game.tsx:320`). Kite text is switched off after reports. Unchanged here | Google asks for reporting of content and users: confirm that reporting a name is accepted as covering kite text. Who answers reports is not documented |
+| Age | UNKNOWN | — | Target audience and content rating are only visible in Play Console |
+| Monetization | PASS | Coins are earned only; no checkout in the code | — |
+| Reliability | UNKNOWN | Production build in desktop Chrome: nine players with nine kites joined, no return to the loading screen, worst frame 17.7 ms. Viewed at desktop and phone-landscape size | Real Android phone and iPhone, portrait, interruption and resume, Android app: all untested |
+| Online play | PASS locally; UNKNOWN in production | Two-instance tests pass with memory and Redis, including 24 people joining at once, full terraces, reconnect and takeover. Redis killed and restarted in the middle of a game | Preview deployment with several real phones. Check Redis command use against the plan |
+| Store listing | UNKNOWN | — | Compare with Play Console |
+| Android target | PASS in source | `targetSdk 36`; Google requires 36 for updates since 31 August 2026 | The build in the store was not inspected |
+| App link | PASS for the file; UNKNOWN for the key | Live assetlinks.json answers 200, no redirect, same as the repository | It lists one certificate. Check that it is the Play app-signing key |
+
+## Tests on this commit
+
+`tsc`, simulation, memes, online (memory), online (Redis), outage, a real Redis stopped and restarted, and `next build`: all pass. The browser check was made just before the last commit, which changes only the server's outage memory and its test.
+
+## Deploying
+
+- Rooms use new keys (`v5-`), so during the deployment players on the old and new servers do not meet. Rounds under way on the old server end when it stops.
+- Browsers with the old game can still read the new server's messages. They keep the loading screen bug until the page is reloaded.
+- Way back: redeploy `be6d777`. No stored data changes format, so nothing has to be converted.
+
+## Policies read
+
+[Developer Program Policy](https://support.google.com/googleplay/android-developer/answer/18977446?hl=en) (effective 9 December 2026; read in part, the rest summarised or not read),
+[Data safety](https://support.google.com/googleplay/android-developer/answer/10787469?hl=en) (read in part),
+[Functionality](https://support.google.com/googleplay/android-developer/answer/9898783?hl=en),
+[Target API](https://support.google.com/googleplay/android-developer/answer/11926878?hl=en),
+[Families](https://support.google.com/googleplay/android-developer/answer/9893335?hl=en),
+[User-generated content](https://support.google.com/googleplay/android-developer/answer/9876937?hl=en),
+[Account deletion](https://support.google.com/googleplay/android-developer/answer/13327111?hl=en).
+The pages read do not say whether a web update inside an app needs resubmission, or whether a secret key without login is an account.
+SDK requirements, the TWA guides, other stores and Apple were not reviewed: nothing is submitted to them here.
+
+## To unblock
+
+1. Push the branch and open its Vercel preview.
+2. On a real Android phone and an iPhone: join one terrace with three or more people using different kites, play five minutes, lock and unlock the phone, lose and regain the connection, turn to portrait.
+3. In Play Console: Data safety, target audience, content rating, listing, app-signing certificate, notices.
+4. In Vercel and Redis: deployed revision, automatic deployment, log retention, command limit.
+5. Owner approves the exact commit for production.
