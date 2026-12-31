@@ -13,7 +13,7 @@ import { KiteFactory, KNOT, TIES } from './kites';
 import { CAST, People, POSE } from './people';
 import { Thread } from './thread';
 
-type KiteObj = { group: THREE.Group; face: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>; line: Thread; bridle: Thread; /** the knot the line is tied to */ knot: THREE.Vector3; /** how fast the nose is seen to turn */ turn: number; label?: THREE.Sprite; key: string; pos: THREE.Vector3; heading: number; seen: boolean; hurt: number; /** where another line saws on this one: how far along, how firmly we draw it, and whether it is the lower of the two */ hook: { p: THREE.Vector3; way: THREE.Vector3; t: number; far: number; push: number; k: number; on: boolean; under: boolean }; /** the body that flies it */ body: { who: number; flip: boolean; cuts: number; glad: number; hand: THREE.Vector3 | null } };
+type KiteObj = { group: THREE.Group; face: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>; line: Thread; bridle: Thread; /** the knot the line is tied to */ knot: THREE.Vector3; /** how far the middle of the line hangs or trails off the straight way, in metres; where that straight middle was; and how far the last tug has run up the line, 0..1 */ belly: THREE.Vector3; mid: THREE.Vector3; wave: number; power: number; /** how fast the nose is seen to turn */ turn: number; label?: THREE.Sprite; key: string; pos: THREE.Vector3; heading: number; seen: boolean; hurt: number; /** where another line saws on this one: how far along, how firmly we draw it, and whether it is the lower of the two */ hook: { p: THREE.Vector3; way: THREE.Vector3; t: number; far: number; push: number; k: number; on: boolean; under: boolean }; /** the body that flies it */ body: { who: number; flip: boolean; cuts: number; glad: number; hand: THREE.Vector3 | null } };
 type LooseObj = { face: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>; line: Thread; ring: THREE.Sprite; pos: THREE.Vector3; size: number; trail: THREE.Vector3[] };
 export type Quality = 'auto' | Tier;
 
@@ -392,7 +392,7 @@ export class Scene {
     this.scene.add(group, line, bridle);
     let label: THREE.Sprite | undefined;
     if (!mine) { label = nameTag(f.name, f.design.a); this.scene.add(label); }
-    return { group, face, line, bridle, knot: V(f.x, f.y, f.z), turn: 0, label, key: JSON.stringify([mine || f.name, f.design, f.kiteId, f.manjhaId, mine]), pos: V(f.x, f.y, f.z), heading: f.heading, seen: true, hurt: 0, hook: { p: V(), way: V(), t: 0.5, far: 1, push: 0, k: 0, on: false, under: false }, body: { who: [...f.id].reduce((n, c) => (n * 31 + c.charCodeAt(0)) >>> 0, 7) % CAST, flip: false, cuts: f.cuts, glad: 0, hand: null } };
+    return { group, face, line, bridle, knot: V(f.x, f.y, f.z), belly: V(), mid: V(), wave: 1, power: 0, turn: 0, label, key: JSON.stringify([mine || f.name, f.design, f.kiteId, f.manjhaId, mine]), pos: V(f.x, f.y, f.z), heading: f.heading, seen: true, hurt: 0, hook: { p: V(), way: V(), t: 0.5, far: 1, push: 0, k: 0, on: false, under: false }, body: { who: [...f.id].reduce((n, c) => (n * 31 + c.charCodeAt(0)) >>> 0, 7) % CAST, flip: false, cuts: f.cuts, glad: 0, hand: null } };
   }
 
   private drop(...list: (THREE.Object3D | undefined)[]) {
@@ -547,17 +547,31 @@ export class Scene {
     for (const { f, o, hand } of ropes) {
       const end = o.knot, len = hand.distanceTo(end), { p, t, k: held } = o.hook;
       const flat = Math.hypot(end.x - hand.x, end.z - hand.z) || 1, ax = (hand.z - end.z) / flat, az = (end.x - hand.x) / flat; // sideways, whichever way the line runs
-      // A hanging line: its belly grows with its own length and weight and shrinks with the pull on it; straight up it has none.
-      const slack = Math.min(0.075, (0.011 * len) / 50 / (0.14 + Math.max(0, f.tension))) * (flat / len) * (1 - held * 0.7), drift = v.wind.x * 0.007 * Math.exp(-f.tension * 1.5) * (1 - held);
-      const hum = f.contact ? 0.0009 * len : f.power > 0.5 ? 0.02 * f.power * Math.min(1, len / 40) : 0, time = this.time;
+      // The belly of the line. Its own weight bends it, less the harder the kite pulls; loose line bends it further, by as much as those metres
+      // take up in a shallow bow (3/8 of length times slack, squared); and the air holds it back when the kite darts off.
+      const firm = 0.14 + Math.max(0, f.tension), hang = Math.min(0.17 * len, Math.hypot((0.0042 * len * len) / 50 / firm, Math.sqrt(0.375 * len * f.slack)));
+      bent.addVectors(hand, end).multiplyScalar(0.5);
+      const trail = V().subVectors(o.mid, bent); o.mid.copy(bent);
+      if (dt > 0 && trail.length() < 8) { const way = V().subVectors(end, hand).divideScalar(len); trail.addScaledVector(way, -trail.dot(way)).multiplyScalar((0.002 * len) / firm / dt).clampLength(0, 0.03 * len); } else trail.set(0, 0, 0);
+      const sway = v.wind.x * 0.3 * hang; trail.x += sway * ax; trail.z += sway * az; trail.y -= (hang * flat) / len;
+      o.belly.lerp(trail, 1 - Math.exp(-dt * (4 + 7 * f.tension)));
+      // A tug runs up the line to the kite as one ripple.
+      if (f.power > o.power + 0.25) o.wave = 0; else o.wave = Math.min(1, o.wave + (dt * 130) / len);
+      o.power = f.power;
+      const hum = f.contact ? 0.0009 * len : 0, kick = o.wave < 1 ? Math.min(0.45, 0.008 * len) * (1 - 0.6 * o.wave) : 0, time = this.time;
       const look = o.line.material.uniforms; // a line in a pench stands out
       look.minPx.value = f.id === me ? 1.9 : 1.15 + held * 0.9; look.opacity.value = f.id === me ? 1 : 0.85 + held * 0.15;
       look.under.value.y = o.hook.under ? held : 0;
       o.line.lay((s, out) => {
         const bow = 4 * s * (1 - s);
-        out.lerpVectors(hand, end, s);
-        out.y -= bow * len * slack; const off = bow * len * drift + (hum ? Math.sin(s * 34 - time * 70) * hum * bow : 0); out.x += off * ax; out.z += off * az;
-        if (held > 0.01) { if (s < t) bent.lerpVectors(hand, p, s / t); else bent.lerpVectors(p, end, (s - t) / (1 - t)); out.lerp(bent, held); }
+        out.lerpVectors(hand, end, s).addScaledVector(o.belly, bow);
+        if (hum) { const off = Math.sin(s * 34 - time * 70) * hum * bow; out.x += off * ax; out.z += off * az; }
+        if (kick) out.y += kick * bow * Math.exp(-(((s - o.wave) / 0.07) ** 2));
+        if (held > 0.01) { // hooked, it hangs in two shorter bows, one on each side of the other line
+          const near = s < t, part = near ? t : 1 - t, q = near ? s / t : (s - t) / (1 - t);
+          if (near) bent.lerpVectors(hand, p, q); else bent.lerpVectors(p, end, q);
+          out.lerp(bent.addScaledVector(o.belly, 4 * q * (1 - q) * part * part), held);
+        }
       }, t);
     }
     const lead = this.kites.get(me); // a small arrow ahead of our kite's nose: this is where a pull will take it

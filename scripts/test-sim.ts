@@ -251,4 +251,24 @@ for (const kite of KITES) {
   for (let i = 0; i < 240; i++) { if (i === 60) h.heading = -1.2; applyTo(h, { ...still(), pull: true }); fly(h, calm, dt); jump = Math.max(jump, Math.hypot(h.u - was.u, h.v - was.v)); was = { u: h.u, v: h.v }; }
   assert.ok(jump < 1.5, `no jump in speed (${jump.toFixed(2)} m/s in a step)`);
 }
+// The line: dheel hangs loose line in the air, a pull takes it in before the kite feels all of it, and the wind draws it straight again.
+{
+  const make = () => Object.assign(aloft(addFlyer(createWorld(TERRACES[0], 1), 'me', { name: 'Me', kiteId: 'gulab', manjhaId: 'saada' })), { az: 0, el: 0.7, len: 60, heading: 0 });
+  const run = (f: ReturnType<typeof make>, s: number, input: object, wind = 1) => { for (let i = 0; i < s * 120; i++) { applyTo(f, { ...still(), ...input }); fly(f, { x: 0, s: wind }, 1 / 120); } return f; };
+  const f = run(make(), 2, { dheel: true }), hung = f.slack, soft = f.tension;
+  assert.ok(hung > 0.4 && hung < 2, `dheel leaves line hanging (${hung.toFixed(2)} m)`);
+  assert.ok(run(make(), 2, { dheel: true }, 0.5).slack > hung * 1.3, 'more of it in a weak wind');
+  const loose = { ...f }, taut = { ...f, slack: 0 }, len = f.len;
+  applyTo(loose, { ...still(), tugs: 1 }); applyTo(taut, { ...still(), tugs: 1 });
+  assert.ok(loose.vel < taut.vel * 0.85 && loose.len > taut.len && loose.slack < hung, 'a tug on a loose line moves the kite less');
+  const pulled = run({ ...f }, 0.5, { pull: true }); assert.ok(pulled.slack < 0.06 && pulled.tension > soft * 1.5, 'a pull makes it tight');
+  run(f, 3, {}); assert.ok(f.slack < 0.05 && Math.abs(f.len - len - hung) < 0.1, `held, no line is lost or made (${(f.len - len).toFixed(2)} m)`);
+}
+// A free kite spins quickly; a full turn takes about two seconds in an ordinary wind.
+{
+  const turnTime = (dheel: boolean) => { const f = Object.assign(aloft(addFlyer(createWorld(TERRACES[0], 1), 'me', { name: 'Me', kiteId: 'gulab', manjhaId: 'saada' })), { len: 50, el: 0.7, heading: 0, dheel }); let t = 0; while (Math.abs(f.heading) < 2 * Math.PI && t < 20) { fly(f, { x: 0, s: 1 }, 1 / 120); t += 1 / 120; } return t; };
+  const free = turnTime(false), dheel = turnTime(true);
+  console.log(`a full turn: ${free.toFixed(1)}s let go, ${dheel.toFixed(1)}s on dheel`);
+  assert.ok(free > 1.4 && free < 2.3 && dheel < 4);
+}
 console.log('sim: all checks passed');
